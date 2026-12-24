@@ -1,0 +1,19 @@
+{
+  "about": "Every asset the game ships or can accept. Paths are relative to the site root. To replace a slot, add the file and set its path here.",
+  "slots": {
+    "art.title": { "file": "art/title.webp", "source": "Supplied by Tiny Mana Studios (Whiteout_courier_beneath_the_ice.png)", "license": "Owned by Tiny Mana Studios", "status": "final" },
+    "art.logo": { "file": "art/logo.webp", "source": "Supplied by Tiny Mana Studios (Whiteout_beneath_the_ice_logo.png)", "license": "Owned by Tiny Mana Studios", "status": "final" },
+    "art.frostgate": { "file": "art/frostgate.webp", "source": "Supplied by Tiny Mana Studios (Under-Ice_Courier_in_the_Hub.png)", "license": "Owned by Tiny Mana Studios", "status": "final" },
+    "art.ironHollow": { "file": "art/iron-hollow.webp", "source": "Supplied by Tiny Mana Studios (Courier_at_the_Frozen_Chamber.png)", "license": "Owned by Tiny Mana Studios", "status": "final" },
+    "art.ravineLeap": { "file": "art/ravine-leap.webp", "source": "Supplied by Tiny Mana Studios (Whiteout_couriers_ravine_leap.png)", "license": "Owned by Tiny Mana Studios", "status": "final" },
+    "art.iceCanyon": { "file": "art/ice-canyon.webp", "source": "Supplied by Tiny Mana Studios (Whiteout_Run_Through_the_Ice_Canyon.png)", "license": "Owned by Tiny Mana Studios", "status": "final" },
+    "model.rider": { "file": null, "source": "Generated in code: src/render/riderBody.ts and riderModel.ts", "license": "Original, Tiny Mana Studios", "status": "procedural, replaceable" },
+    "model.trees": { "file": null, "source": "Generated in code: src/render/scatter.ts", "license": "Original, Tiny Mana Studios", "status": "procedural, replaceable" },
+    "model.structures": { "file": null, "source": "Generated in code: src/render/structures.ts", "license": "Original, Tiny Mana Studios", "status": "procedural, replaceable" },
+    "sound.effects": { "file": null, "source": "Synthesised at runtime: src/audio/audio.ts", "license": "Original, Tiny Mana Studios", "status": "procedural, replaceable" },
+    "music.hub": { "file": null, "source": "None supplied", "license": null, "status": "empty, silent" },
+    "music.ride": { "file": null, "source": "None supplied", "license": null, "status": "empty, silent" },
+    "font.display": { "file": "bundled by the build", "source": "Saira Condensed, @fontsource/saira-condensed", "license": "SIL Open Font License 1.1", "status": "final" },
+    "font.text": { "file": "bundled by the build", "source": "B612, @fontsource/b612", "license": "SIL Open Font License 1.1", "status": "final" }
+  }
+}
