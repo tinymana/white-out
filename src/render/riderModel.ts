@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clamp, clamp01, damp, lerp, smoothstep } from '../sim/math';
+import type { GrabKind } from '../data/tricks';
 import type { Rider } from '../sim/rider';
 import { patch } from './atmos';
 import { BIND, BONES, buildRiderGeometry, LIMB, type BoneName } from './riderBody';
@@ -68,6 +69,10 @@ export class RiderModel {
   private skid = 0;
   private air = 0;
   private grabK = 0;
+  private grabPose: GrabKind = 'indy';
+  /** -1 nose press .. 1 tail press. */
+  private press = 0;
+  private railK = 0;
   private spin = 0;
   private bump = 0;
   private bumpV = 0;
@@ -424,9 +429,12 @@ export class RiderModel {
     // Springs and easing.
     this.edge += (r.edge - this.edge) * damp(13, dt);
     this.tuck += (r.tuck - this.tuck) * damp(9, dt);
-    this.skid += (Math.max(r.brake, r.skid * 0.55) - this.skid) * damp(10, dt);
+    this.skid += ((r.rail ? 0 : Math.max(r.brake, r.skid * 0.55)) - this.skid) * damp(10, dt);
     this.air += ((airborne && r.airTime > 0.05 ? 1 : 0) - this.air) * damp(airborne ? 9 : 14, dt);
-    this.grabK += ((r.grabbing ? 1 : 0) - this.grabK) * damp(12, dt);
+    this.grabK += ((r.grab ? 1 : 0) - this.grabK) * damp(12, dt);
+    if (r.grab) this.grabPose = r.grab;
+    this.press += ((r.press === 'tail' ? 1 : r.press === 'nose' ? -1 : 0) - this.press) * damp(11, dt);
+    this.railK += ((r.rail ? 1 : 0) - this.railK) * damp(14, dt);
     this.spin += (r.spinRate - this.spin) * damp(8, dt);
     this.stand += ((r.speed < 1.2 && r.grounded && !r.crashed ? 1 : 0) - this.stand) * damp(3, dt);
     this.flail += ((r.crashed ? 1 : 0) - this.flail) * damp(r.crashed ? 20 : 4, dt);
@@ -438,6 +446,8 @@ export class RiderModel {
     const speedK = smoothstep(3, 22, r.speed);
     const land = airborne ? 1 - smoothstep(0.05, 0.45, r.timeToLand) : 0;
     let want = 0.3 + ak * 0.26 + this.tuck * 0.3 + r.charge * 0.42 + this.bump + this.air * lerp(0.14, -0.2, land) + this.skid * 0.12;
+    want = lerp(want, 0.46 + 0.05 * Math.sin(time * 6), this.railK);
+    want = lerp(want, 0.4, Math.abs(this.press) * 0.7);
     want = lerp(want, 0.08, this.stand);
     want = lerp(want, 0.92, this.grabK);
     want = lerp(want, 0.6 + 0.25 * Math.sin(r.crashT * 9), this.flail);
@@ -455,7 +465,7 @@ export class RiderModel {
     this.root.quaternion.copy(this.q);
 
     // Carve lean pivots about the loaded edge; skids lay the board across the hill.
-    const leanA = -k * lerp(0.42, 0.78, speedK) * (1 - this.air * 0.75);
+    const leanA = -k * lerp(0.42, 0.78, speedK) * (1 - this.air * 0.75) * (1 - this.railK * 0.88);
     this.lean.rotation.set(0, 0, 0);
     this.lean.position.set(0, 0, 0);
     this.lean.rotateZ(leanA);
@@ -478,7 +488,12 @@ export class RiderModel {
       this.lean.position.add(pivot.clone().sub(pivot.clone().applyQuaternion(qt)).multiplyScalar(0.8));
     }
 
-    this.pose(c, k * sw, sw, r, time, speedK);
+    // A press lifts one end of the board and pivots on the other foot.
+    const tip = this.press * sw * 0.27;
+    this.board.rotation.x = tip;
+    this.board.position.y = 0.27 * Math.abs(Math.sin(tip));
+
+    this.pose(c, k * sw * (1 - this.railK), sw, r, time, speedK);
 
     this.root.updateMatrixWorld(true);
     for (const a of this.attached) {
@@ -505,12 +520,15 @@ export class RiderModel {
 
     const ankL = new V(0.005, 0.125, -0.27);
     const ankR = new V(0.005, 0.125, 0.27);
+    const ps = Math.sin(this.press * sw * 0.27);
+    ankL.y += 0.27 * ps + 0.27 * Math.abs(ps);
+    ankR.y += -0.27 * ps + 0.27 * Math.abs(ps);
     const toeL = new V(Math.cos(0.24), -0.42, -Math.sin(0.24)).multiplyScalar(0.15);
     const toeR = new V(Math.cos(0.16), -0.42, Math.sin(0.16)).multiplyScalar(0.15);
 
     // Hips sink with crouch and slide opposite the shoulders to stay over the edge.
     const hipY = lerp(0.985, 0.5, c) + breathe + chatter;
-    const hips = new V(-0.055 - c * 0.1 + toe * 0.17 - heel * 0.16 - this.tuck * 0.04, hipY + toe * 0.02, travel * (0.03 + this.tuck * 0.05 - this.skid * 0.05));
+    const hips = new V(-0.055 - c * 0.1 + toe * 0.17 - heel * 0.16 - this.tuck * 0.04, hipY + toe * 0.02, travel * (0.03 + this.tuck * 0.05 - this.skid * 0.05) - travel * this.press * 0.2);
 
     // Torso pitch towards the toes, plus a twist that opens the chest to the direction of travel.
     let pitch = 0.2 + c * 0.42 + this.tuck * 0.52 - toe * 0.34 + heel * 0.32 - this.stand * 0.12;
@@ -579,6 +597,8 @@ export class RiderModel {
       h.lerp(new V(0.12, -0.44, z * 0.16), this.stand);
       h.lerp(lead ? new V(0.36, -0.2, z * 0.2) : new V(0.02, -0.12, z * 0.42), this.tuck * 0.85);
       h.lerp(new V(0.1 + (lead ? 0.12 : -0.1), 0.05 + 0.05 * Math.sin(t * 5 + sg), z * 0.5), a * 0.7);
+      // Tightrope arms on a rail.
+      h.lerp(new V(0.06, 0.12 + 0.07 * Math.sin(t * 7 + sg * 1.4), z * 0.52), this.railK * 0.85);
       h.y += this.bump * 0.35;
       // Counterbalance through the turn.
       h.x += e * 0.12;
@@ -589,11 +609,12 @@ export class RiderModel {
         if (heel > 0 && !lead) h.lerp(new V(-0.55, 0.34, z * 0.52), deep * 0.7);
       }
       if (g > 0.01) {
-        const k = r.grab;
+        const k = this.grabPose;
         const rear = !lead;
         let target: Vec | null = null;
         if (k === 'indy' && rear) target = new V(0.13, 0.06, 0.04 * -travel);
         else if (k === 'melon' && lead) target = new V(-0.13, 0.06, 0.02);
+        else if (k === 'stale' && rear) target = new V(-0.13, 0.07, 0.06 * -travel);
         else if (k === 'nose' && lead) target = new V(0.03, 0.12, travel * 0.7);
         else if (k === 'tail' && rear) target = new V(0.03, 0.12, -travel * 0.7);
         if (target) h.lerp(target, g);

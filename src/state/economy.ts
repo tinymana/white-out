@@ -2,6 +2,7 @@ import { CONTRACTS, contractById, type ContractTemplate } from '../data/contract
 import { gearById, type GearItem } from '../data/equipment';
 import { HARROW_FACE, type RouteId } from '../data/mountain';
 import type { Condition, Talk } from '../data/settlements';
+import { DARES, type DareDef } from '../data/tricks';
 import { clamp, lerp } from '../sim/math';
 import { hashString, makeRng } from '../sim/rng';
 import type { RunResult } from '../sim/run';
@@ -16,6 +17,8 @@ export interface Offer {
   deadline: number;
   weather: WeatherKind;
   seed: number;
+  /** Optional side bet for showing off on the way down. */
+  dare: DareDef;
 }
 
 /** Deterministic contract board for a day. Always offers at least one job. */
@@ -34,13 +37,25 @@ export function offersFor(save: SaveGame): Offer[] {
 export function makeOffer(t: ContractTemplate, day: number, seed: number): Offer {
   const rng = makeRng(seed);
   const weather = t.weather[Math.floor(rng() * t.weather.length)];
+  const spread = lerp(0.94, 1.08, rng());
+  const dare = dareFor(t, rng());
   const risk = weather === 'storm' ? 1.25 : weather === 'gusty' ? 1.1 : 1;
   return {
-    id: `${t.id}@${day}#${seed}`, template: t, seed, weather,
-    pay: Math.round((t.pay * risk * lerp(0.94, 1.08, rng())) / 5) * 5,
+    id: `${t.id}@${day}#${seed}`, template: t, seed, weather, dare,
+    pay: Math.round((t.pay * risk * spread) / 5) * 5,
     deadline: Math.round((t.deadline * (weather === 'storm' ? 1.15 : weather === 'gusty' ? 1.06 : 1)) / 5) * 5,
   };
 }
+
+/** Fragile, early work gets the gentle dares. The pick depends only on the offer, so it survives a refresh. */
+function dareFor(t: ContractTemplate, roll: number): DareDef {
+  const level = t.once ? 0 : t.minDeliveries ?? 0;
+  const pool = t.once ? DARES.filter((d) => d.id === 'any-grab') : DARES.filter((d) => (d.minDeliveries ?? 0) <= level + 1);
+  return pool[Math.floor(roll * pool.length)];
+}
+
+/** Style points become credits. The first few thousand matter most, levelling off at three quarters of the contract. */
+export const stylePay = (style: number, base: number): number => Math.round(base * 0.75 * (1 - Math.exp(-style / 9000)));
 
 /** Rebuilds an accepted offer from its id after a refresh. */
 export function restoreOffer(id: string): Offer | null {
@@ -81,13 +96,19 @@ export function settle(offer: Offer, r: RunResult): Settlement {
     const spare = clamp((offer.deadline - r.time) / offer.deadline, 0, 0.6);
     if (spare > 0.08) lines.push({ label: `Early by ${Math.floor(offer.deadline - r.time)} s`, amount: Math.round(gross * spare * 0.4) });
   }
-  if (r.style >= 100) lines.push({ label: 'Spectators tipped', amount: Math.min(60, Math.round(r.style * 0.05)) });
   let total = lines.reduce((s, l) => s + l.amount, 0);
   const floor = Math.round(offer.pay * 0.15);
   if (total < floor) {
     lines.push({ label: 'Guild minimum', amount: floor - total });
     total = floor;
   }
+  // Showing off pays on top, whatever state the crate is in.
+  const extra: PayLine[] = [];
+  const tip = stylePay(r.style, offer.pay);
+  if (tip > 0) extra.push({ label: `Style, ${r.style.toLocaleString('en-US')} points`, amount: tip });
+  if (r.dare === offer.dare.id) extra.push({ label: `Dare: ${offer.dare.text}`, amount: offer.dare.pay });
+  lines.push(...extra);
+  total += extra.reduce((s, l) => s + l.amount, 0);
   const rep = grade === 'pristine' ? offer.template.rep + 2 : grade === 'intact' ? offer.template.rep : grade === 'damaged' ? 1 : -3;
   return { lines, total, rep: r.late > 0 ? rep - 1 : rep, grade };
 }
@@ -103,6 +124,7 @@ export function applyDelivery(save: SaveGame, offer: Offer, r: RunResult): Settl
   const best = save.stats.bestTime[r.route];
   if (best === undefined || r.time < best) save.stats.bestTime[r.route] = r.time;
   recordRun(save, r);
+  recordStyle(save, r);
   save.location = 'iron-hollow';
   save.active = null;
   save.day++;
@@ -117,6 +139,14 @@ export function applyFailure(save: SaveGame, offer: Offer, r: RunResult): void {
   save.location = 'frostgate';
   save.active = null;
   save.day++;
+}
+
+/** Keeps the best style score per route. Returns true for a new record. */
+export function recordStyle(save: SaveGame, r: RunResult): boolean {
+  save.stats.bestCombo = Math.max(save.stats.bestCombo, r.bestCombo);
+  if (r.style <= (save.stats.bestStyle[r.route] ?? 0)) return false;
+  save.stats.bestStyle[r.route] = r.style;
+  return true;
 }
 
 function recordRun(save: SaveGame, r: RunResult): void {

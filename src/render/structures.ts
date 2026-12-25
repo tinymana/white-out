@@ -60,7 +60,7 @@ class Batch {
       const g = mergeGeometries(list);
       if (!g) continue;
       const mesh = new THREE.Mesh(g, mats[k]);
-      mesh.castShadow = k !== 'amber' && k !== 'cyan' && k !== 'ice' && k !== 'void';
+      mesh.castShadow = k !== 'amber' && k !== 'cyan' && k !== 'trick' && k !== 'ice' && k !== 'void';
       mesh.receiveShadow = true;
       out.add(mesh);
     }
@@ -102,6 +102,9 @@ export function structureMaterials(): Record<string, THREE.Material> {
     paint: weathered('paint', 0x9a4a1c, 0.6, 0.1, 0.8),
     amber: glow(0xff8420, 2.7, 'amber'),
     cyan: glow(0x12d3dd, 2.4, 'cyan'),
+    // Violet belongs to jumps and rails alone, so it always means "trick here".
+    trick: glow(0x9a4dff, 3.1, 'trick'),
+    bark: weathered('bark', 0x4a3b30, 0, 0, 0.9),
     ice: patch(new THREE.MeshStandardMaterial({ color: 0xa9cfe0, roughness: 0.12, metalness: 0, transparent: true, opacity: 0.78, envMapIntensity: 1.6 }), { key: 'icicle', fragmentPost: 'outgoingLight += vec3(0.02, 0.05, 0.07);' }),
     void: patch(new THREE.MeshStandardMaterial({ color: 0x05070a, roughness: 1 }), { key: 'void' }),
   };
@@ -469,6 +472,49 @@ export function buildStructures(world: World): Structures {
   }
   group.add(misc.build(mats));
 
+  // Rails: lit at both ends so a line can be picked out from well up the hill.
+  const rails = new Batch();
+  for (const r of world.rails) {
+    const dir = vec(r.ux, r.uy, r.uz);
+    const at = (s: number): THREE.Vector3 => vec(r.ax + r.ux * s, r.ay + r.uy * s, r.az + r.uz * s);
+    const side = vec(-r.uz, 0, r.ux).normalize();
+    const upv = new THREE.Vector3().crossVectors(dir, side).multiplyScalar(-1).normalize();
+    const drop = (s: number, d: number): THREE.Vector3 => at(s).addScaledVector(upv, -d);
+    const basis = new M4().makeBasis(side, upv, new THREE.Vector3().crossVectors(side, upv)).setPosition(at(r.len / 2));
+    if (r.kind === 'pipe') {
+      rails.bar('steel', drop(-0.3, 0.17), drop(r.len, 0.17), 0.17, 12);
+      for (let s = 3; s < r.len; s += 4.6) rails.bar('steel', drop(s, 0.17), drop(s + 0.16, 0.17), 0.215, 12);
+    } else if (r.kind === 'girder') {
+      rails.box('steel', 0.4, 0.05, r.len + 0.3, 0, -0.025, 0, basis);
+      rails.box('steel', 0.4, 0.05, r.len + 0.3, 0, -0.355, 0, basis);
+      rails.box('steel', 0.05, 0.3, r.len + 0.3, 0, -0.19, 0, basis);
+    } else {
+      rails.bar('bark', drop(-0.6, 0.23), drop(r.len * 0.5, 0.21), 0.225, 9);
+      rails.bar('bark', drop(r.len * 0.5, 0.2), drop(r.len, 0.18), 0.19, 9);
+      for (let s = 2.5; s < r.len; s += 2.1) {
+        const q = drop(s, 0.24);
+        rails.bar('bark', q, q.clone().addScaledVector(side, (rng() < 0.5 ? -1 : 1) * (0.4 + rng() * 0.5)).addScaledVector(upv, -0.12), 0.035, 5);
+      }
+    }
+    // Legs down into the snow, and icicles under the high end.
+    for (let s = r.len * 0.35; s <= r.len; s += r.len * 0.32) {
+      const q = drop(s, 0.3);
+      const g = terrain.gridHeight(q.x, q.z);
+      if (q.y - g < 0.05) continue;
+      for (const sd of [-1, 1]) rails.bar('dark', q, vec(q.x + side.x * sd * 0.32, g - 0.5, q.z + side.z * sd * 0.32), 0.05, 5);
+    }
+    rails.icicles(rng, drop(r.len * 0.5, 0.36), drop(r.len, 0.36), 12, 0.5);
+    for (const [s, w] of [[0.25, 0.8], [r.len - 0.1, 0.62]] as const) {
+      for (const sd of [-1, 1]) {
+        const q = at(s).addScaledVector(side, sd * w);
+        const g = terrain.gridHeight(q.x, q.z);
+        rails.bar('dark', vec(q.x, g - 0.3, q.z), vec(q.x, g + 1.15, q.z), 0.024, 5);
+        rails.bar('trick', vec(q.x, g + 0.72, q.z), vec(q.x, g + 1.15, q.z), 0.034, 6);
+      }
+    }
+  }
+  group.add(rails.build(mats));
+
   // Fork signs.
   const posts = new Batch();
   for (const sg of world.signs) {
@@ -582,7 +628,7 @@ export function buildKickers(t: Terrain, snow: THREE.Material): THREE.Group {
       p.y = t.gridHeight(p.x, p.z);
       const b2 = new M4().makeRotationY(-k.yaw).setPosition(p);
       flags.bar('dark', vec(0, -0.4, 0), vec(0, k.height + 1.5, 0), 0.03, 5, b2);
-      flags.box('cyan', 0.07, 0.75, 0.07, 0, k.height + 1.1, 0, b2);
+      flags.box('trick', 0.07, 0.75, 0.07, 0, k.height + 1.1, 0, b2);
     }
     const lipA = k.x + s * (k.length - 0.1);
     const lipZ = k.z + c * (k.length - 0.1);
@@ -590,7 +636,7 @@ export function buildKickers(t: Terrain, snow: THREE.Material): THREE.Group {
       const v = lerp(-k.width / 2, k.width / 2, (j + 0.5) / 10);
       const x = lipA - c * v;
       const z = lipZ + s * v;
-      flags.box('cyan', (k.width / 10) * 0.62, 0.02, 0.07, x, t.height(x, z) + 0.045, z, undefined, new THREE.Euler(0, -k.yaw, 0));
+      flags.box('trick', (k.width / 10) * 0.62, 0.02, 0.07, x, t.height(x, z) + 0.045, z, undefined, new THREE.Euler(0, -k.yaw, 0));
     }
     void base;
     return m;

@@ -1,9 +1,11 @@
 import type { RouteId } from '../data/mountain';
 import type { GearStats } from '../data/equipment';
+import { POINTS, type DareDef } from '../data/tricks';
 import { clamp, clamp01, smoothstep } from './math';
 import type { Checkpoint, World } from './obstacles';
 import { Rider, type RideInput, type RiderEvent } from './rider';
 import type { EdgeHit, RouteEdge } from './routes';
+import { TrickBook, type Scored } from './tricks';
 import { Weather, type WeatherPlan } from './weather';
 
 export interface RunConfig {
@@ -15,6 +17,7 @@ export interface RunConfig {
   cargo: { name: string; kg: number; fragility: number } | null;
   /** Seconds allowed, or 0 for no deadline. */
   deadline: number;
+  dare?: DareDef | null;
 }
 
 export type RunEvent =
@@ -27,6 +30,10 @@ export type RunEvent =
   | { type: 'cargo'; lost: number; left: number }
   | { type: 'exposure'; level: 50 | 80 | 100 }
   | { type: 'warmth' }
+  | { type: 'scored'; trick: Scored }
+  | { type: 'banked'; points: number; links: number }
+  | { type: 'busted'; lost: number }
+  | { type: 'dare'; dare: DareDef }
   | { type: 'finish' }
   | { type: 'collapse' };
 
@@ -50,7 +57,10 @@ export interface RunResult {
   crashes: number;
   resets: number;
   style: number;
+  bestCombo: number;
   bestTrick: { name: string; points: number } | null;
+  /** Id of the dare, if it was met. */
+  dare: string | null;
   topSpeed: number;
   distance: number;
   route: RouteId;
@@ -75,8 +85,7 @@ export class Run {
   exposure = 0;
   crashes = 0;
   resets = 0;
-  style = 0;
-  bestTrick: { name: string; points: number } | null = null;
+  readonly tricks: TrickBook;
   topSpeed = 0;
   distance = 0;
 
@@ -103,6 +112,7 @@ export class Run {
   ) {
     const gear = { ...config.gear, weight: config.gear.weight + (config.cargo?.kg ?? 0) };
     this.rider = new Rider(world, gear, config.landingAssist);
+    this.tricks = new TrickBook(config.dare ?? null);
     this.weather = new Weather(config.weather);
     this.weather.update(0, 1);
     this.plan = world.graph.def.routes[config.route].edges;
@@ -130,7 +140,8 @@ export class Run {
   result(): RunResult {
     return {
       time: this.time, integrity: Math.round(this.integrity), condition: Math.round(this.condition), exposure: Math.round(this.exposure),
-      crashes: this.crashes, resets: this.resets, style: this.style, bestTrick: this.bestTrick, topSpeed: this.topSpeed,
+      crashes: this.crashes, resets: this.resets, style: this.tricks.total, bestCombo: this.tricks.bestCombo, bestTrick: this.tricks.best,
+      dare: this.tricks.dareDone ? this.tricks.dare!.id : null, topSpeed: this.topSpeed,
       distance: this.distance, route: this.routeRidden, delivered: this.finished && !this.failed,
       late: this.config.deadline > 0 ? Math.max(0, this.time - this.config.deadline) : 0,
     };
@@ -162,10 +173,12 @@ export class Run {
     }
     this.stepAvalanche(dt);
     this.absorbRiderEvents();
+    this.stepTricks(dt);
     this.stepBody(dt);
 
     if (r.p.z < -(this.world.graph.node(this.world.graph.def.finish).d + 8) && !r.crashed) {
       this.finished = true;
+      this.bank();
       this.events.push({ type: 'finish' });
     }
   }
@@ -300,6 +313,26 @@ export class Run {
     }
   }
 
+  private bank(): void {
+    const b = this.tricks.bank();
+    if (b) this.events.push({ type: 'banked', ...b });
+    this.dareCheck();
+  }
+
+  private dareCheck(): void {
+    if (this.tricks.checkDare()) this.events.push({ type: 'dare', dare: this.tricks.dare! });
+  }
+
+  private stepTricks(dt: number): void {
+    const r = this.rider;
+    const holding = !r.grounded || !!r.rail || !!r.press;
+    const b = this.tricks.step(dt, holding, r.carve > 0.34 && r.skid < 0.5);
+    if (b) {
+      this.events.push({ type: 'banked', ...b });
+      this.dareCheck();
+    }
+  }
+
   private absorbRiderEvents(): void {
     const r = this.rider;
     for (const e of r.events) {
@@ -308,14 +341,25 @@ export class Run {
         this.hurtCargo(4 + e.severity * 0.95);
         this.condition = Math.max(0, this.condition - (3 + e.severity * 0.7));
         this.exposure = Math.min(100, this.exposure + 4);
+        const lost = this.tricks.bust();
+        if (lost > 0) this.events.push({ type: 'busted', lost });
       } else if (e.type === 'hit') {
         this.hurtCargo(e.impact * 0.55);
       } else if (e.type === 'land') {
         if (e.impact > 6.5) this.hurtCargo((e.impact - 6.5) ** 1.25 * 0.75);
         if (e.trick) {
-          this.style += e.trick.points;
-          if (!this.bestTrick || e.trick.points > this.bestTrick.points) this.bestTrick = e.trick;
+          this.events.push({ type: 'scored', trick: this.tricks.landed(e.trick, e.grade) });
+          this.dareCheck();
         }
+      } else if (e.type === 'railOff') {
+        this.tricks.grindMetres += e.metres;
+        this.events.push({ type: 'scored', trick: this.tricks.add(e.name, e.points, 'rail') });
+        this.dareCheck();
+      } else if (e.type === 'press') {
+        this.events.push({ type: 'scored', trick: this.tricks.add(e.name, e.points, 'press') });
+        this.dareCheck();
+      } else if (e.type === 'close') {
+        this.events.push({ type: 'scored', trick: this.tricks.add('Close call', POINTS.closeCall, 'close') });
       }
       this.events.push(e);
     }
@@ -364,6 +408,7 @@ export class Run {
     if (this.finished || this.failed) return;
     const c = this.checkpoint;
     this.resets++;
+    this.tricks.bust();
     if (this.started) this.time += 5;
     this.rider.place(c.x, c.z, c.yaw, 7.5);
     this.rider.grace = 1.5;

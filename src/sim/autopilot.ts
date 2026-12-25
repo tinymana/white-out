@@ -88,6 +88,8 @@ export class Autopilot {
     inp.tuck = rider.speed < limit - 3 && bend < 0.45 ? 1 : 0;
     inp.brake = rider.speed > limit + 3 ? clamp((rider.speed - limit - 3) / 6, 0, 0.8) : 0;
     if (Math.abs(err) > 1.1 && rider.speed > 9) inp.brake = 1;
+    // Tuck and brake throw flips in the air; this rider keeps it simple.
+    if (!rider.grounded || rider.rail) inp.tuck = inp.brake = 0;
     return inp;
   }
 }

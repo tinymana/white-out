@@ -110,8 +110,9 @@ export class ChaseCamera {
       }
     });
 
+    // Upright screens aim higher, which drops the rider below the readouts stacked in the sky.
     const ahead = lerp(2.4, 7.5, speedK);
-    this.look.set(this.at.x + Math.sin(yaw) * ahead, this.at.y + 1.22 - Math.sin(clamp(slope, -0.3, 0.6)) * ahead * 0.62, this.at.z - Math.cos(yaw) * ahead);
+    this.look.set(this.at.x + Math.sin(yaw) * ahead, this.at.y + (aspect < 1 ? 1.95 : 1.22) - Math.sin(clamp(slope, -0.3, 0.6)) * ahead * 0.62, this.at.z - Math.cos(yaw) * ahead);
     cam.up.set(0, 1, 0);
     cam.lookAt(this.look);
 

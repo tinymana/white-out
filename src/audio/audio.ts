@@ -2,7 +2,7 @@ import { clamp01, damp } from '../sim/math';
 import type { Run } from '../sim/run';
 import type { Settings } from '../state/settings';
 
-export type Cue = 'ui' | 'confirm' | 'deny' | 'jump' | 'land' | 'landHard' | 'crash' | 'checkpoint' | 'warn' | 'trick' | 'arrive' | 'paid' | 'crack';
+export type Cue = 'ui' | 'confirm' | 'deny' | 'jump' | 'land' | 'landHard' | 'crash' | 'checkpoint' | 'warn' | 'trick' | 'arrive' | 'paid' | 'crack' | 'rail' | 'bank';
 
 /**
  * Every sound is synthesised in the browser from noise and oscillators, so the
@@ -25,6 +25,7 @@ export class AudioEngine {
   private carveF!: BiquadFilterNode;
   private iceG!: GainNode;
   private jetG!: GainNode;
+  private grindG!: GainNode;
   private rumbleG!: GainNode;
   private noise!: AudioBuffer;
   private track: HTMLAudioElement | null = null;
@@ -106,6 +107,9 @@ export class AudioEngine {
     this.carveF = loop('highpass', 1800, 0.5, this.carveG, 1.1);
     this.iceG = gain(this.ride);
     loop('bandpass', 3100, 3.2, this.iceG, 1.3);
+    this.grindG = gain(this.ride);
+    loop('bandpass', 1750, 7, this.grindG, 0.9);
+    loop('bandpass', 640, 5, this.grindG, 0.6);
     this.jetG = gain(this.ride);
     loop('lowpass', 700, 1.2, this.jetG, 0.7);
     this.rumbleG = gain(this.wind);
@@ -131,7 +135,7 @@ export class AudioEngine {
     if (!this.ctx) return;
     const r = active ? run?.rider : undefined;
     if (!r || !run) {
-      for (const g of [this.glideG, this.carveG, this.iceG, this.jetG, this.rumbleG, this.howlG]) this.slew(g.gain, 0, dt, 6);
+      for (const g of [this.glideG, this.carveG, this.iceG, this.jetG, this.grindG, this.rumbleG, this.howlG]) this.slew(g.gain, 0, dt, 6);
       this.slew(this.windG.gain, 0.05, dt, 1.5);
       return;
     }
@@ -142,7 +146,8 @@ export class AudioEngine {
     this.slew(this.windF.frequency, 260 + sp * 1300 + blow * 380, dt);
     this.slew(this.howlG.gain, w.whiteout * 0.34 + blow * 0.09, dt, 3);
     this.slew(this.howlF.frequency, 430 + blow * 420 + Math.sin(run.time * 0.9) * 90, dt, 2);
-    const on = r.grounded && !r.crashed ? 1 : 0;
+    const on = r.grounded && !r.crashed && !r.rail ? 1 : 0;
+    this.slew(this.grindG.gain, r.rail ? 0.5 + sp * 0.8 : 0, dt, 26);
     const ice = r.surface.ice;
     this.slew(this.glideG.gain, on * sp * (0.26 - ice * 0.12), dt, 16);
     this.slew(this.glideF.frequency, 500 + sp * 1200, dt);
@@ -205,7 +210,15 @@ export class AudioEngine {
       case 'crash': this.puff(800, 0.7, 1.2); this.puff(180, 0.5, 1.2, 'lowpass', 0.05); this.tone(120, 36, 0.36, 'sine', 0.4); break;
       case 'checkpoint': this.tone(523, 523, 0.12, 'sine', 0.13); this.tone(784, 784, 0.26, 'sine', 0.13, 0.1); break;
       case 'warn': for (let i = 0; i < 3; i++) this.tone(880, 660, 0.14, 'sawtooth', 0.06, i * 0.2); break;
-      case 'trick': this.tone(660, 990, 0.12, 'triangle', 0.08); this.tone(990, 1320, 0.16, 'triangle', 0.07, 0.08); break;
+      // Rises a step with every link so a growing combo can be heard.
+      case 'trick': {
+        const f = 523 * 2 ** (Math.min(9, power - 1) / 6);
+        this.tone(f, f * 1.5, 0.12, 'triangle', 0.09);
+        this.tone(f * 1.5, f * 2, 0.16, 'triangle', 0.07, 0.08);
+        break;
+      }
+      case 'rail': this.puff(2600, 0.14, 0.8, 'bandpass'); this.tone(1240, 880, 0.18, 'triangle', 0.07); break;
+      case 'bank': [523, 659, 784, 1047].forEach((f, i) => this.tone(f, f, 0.14, 'triangle', 0.075 * power, i * 0.055)); break;
       case 'arrive': [262, 330, 392, 523].forEach((f, i) => this.tone(f, f, 0.5, 'triangle', 0.09, i * 0.11)); break;
       case 'paid': [784, 988, 1175].forEach((f, i) => this.tone(f, f, 0.09, 'square', 0.03, i * 0.06)); break;
       case 'crack': this.puff(2400, 0.12, 1, 'highpass'); this.puff(130, 1.4, 1.4, 'lowpass', 0.05); break;

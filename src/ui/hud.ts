@@ -1,11 +1,13 @@
 import { HARROW_FACE } from '../data/mountain';
 import type { MothCue } from '../data/moth';
 import { MOTH } from '../data/moth';
+import { COMBO, type DareDef } from '../data/tricks';
 import { TUTORIAL } from '../data/tutorial';
 import { keyName, PAD_NAMES, type Action, type PadAction } from '../input/actions';
 import type { Device } from '../input/input';
 import { wrapAngle } from '../sim/math';
 import type { Run } from '../sim/run';
+import type { Scored } from '../sim/tricks';
 import type { Settings } from '../state/settings';
 import { fmtTime, h } from './dom';
 
@@ -60,14 +62,23 @@ export class Hud {
   private readonly alert = h('div.alert', { role: 'status', 'aria-live': 'assertive' });
   private readonly moth = h('p.moth', { role: 'status', 'aria-live': 'polite' });
   private readonly caption = h('p.caption');
-  private readonly trick = h('div.trick');
+  private readonly styleN = h('b.style-n', { text: '0' });
+  private readonly dareEl = h('span.dare');
+  private readonly comboName = h('b.combo-name');
+  private readonly comboPts = h('span.combo-pts');
+  private readonly comboMult = h('span.combo-mult');
+  private readonly comboBar = h('i');
+  private readonly combo = h('div.combo', {}, h('div.combo-row', {}, this.comboName), h('div.combo-row', {}, this.comboPts, this.comboMult), h('div.combo-bar', {}, this.comboBar));
   private readonly coach = h('div.coach');
   private readonly prompt = h('div.prompt');
   private readonly cache = new Map<HTMLElement, string>();
   private alertT = 0;
   private mothT = 0;
   private capT = 0;
-  private trickT = 0;
+  /** Seconds the last result stays up after the chain ends. */
+  private comboT = 0;
+  private shownStyle = 0;
+  private lastName = '';
   private mothBusy = 0;
   private readonly recent = new Map<MothCue, number>();
   private readonly used = new Map<MothCue, number>();
@@ -88,7 +99,8 @@ export class Hud {
       h('section.hud-nav', {}, h('div.compass', {}, this.needle), h('div.nav-text', {}, this.dist, this.trail), this.clockBox),
       h('section.hud-cold', {}, h('div.row', {}, this.coldNote, this.temp), this.cold.el),
       h('section.hud-speed', {}, h('div.speed-row', {}, this.speed, this.unit), h('div.cell-row', {}, h('span', { text: 'Cell' }), this.cell.el)),
-      this.alert, this.trick, this.coach, this.prompt,
+      h('section.hud-style', {}, h('span.style-l', { text: 'Style' }), this.styleN, this.dareEl),
+      this.alert, this.combo, this.coach, this.prompt,
       h('div.voice', {}, this.moth, this.caption),
     );
   }
@@ -109,10 +121,13 @@ export class Hud {
     this.cargoBox.hidden = !run.config.cargo;
     this.clockBox.hidden = run.config.deadline <= 0;
     this.text(this.cargoName, run.config.cargo?.name ?? '');
-    this.alertT = this.mothT = this.capT = this.trickT = 0;
+    this.alertT = this.mothT = this.capT = this.comboT = 0;
+    this.shownStyle = 0;
+    this.lastName = '';
+    this.setDare(run.config.dare ?? null, false);
     this.mothBusy = 0;
     this.recent.clear();
-    for (const e of [this.alert, this.moth, this.caption, this.trick, this.prompt, this.coach]) e.classList.remove('show');
+    for (const e of [this.alert, this.moth, this.caption, this.combo, this.prompt, this.coach]) e.classList.remove('show');
     this.step = tutorial ? 0 : -1;
     this.stepT = this.hold = this.hold2 = this.restT = 0;
     this.configure(this.settings);
@@ -155,10 +170,71 @@ export class Hud {
     this.capT = 2.4;
   }
 
-  trickPop(name: string, points: number, sketchy: boolean): void {
-    this.trick.replaceChildren(h('b', { text: name }), h('span', { text: sketchy ? `Sketchy landing, ${points}` : `Style ${points}` }));
-    this.trick.classList.add('show');
-    this.trickT = 2;
+  setDare(d: DareDef | null, done: boolean): void {
+    this.dareEl.hidden = !d;
+    if (!d) return;
+    this.dareEl.classList.toggle('done', done);
+    this.text(this.dareEl, done ? `Dare done, +${d.pay} cr` : `Dare: ${d.text}, ${d.pay} cr`);
+  }
+
+  /** A trick just scored: show its final value and how it landed. */
+  scored(t: Scored): void {
+    const how = t.grade === 'perfect' ? 'Perfect! ' : t.grade === 'sketchy' ? 'Sketchy. ' : '';
+    this.lastName = `${how}${t.name}`;
+    this.combo.dataset.grade = t.grade ?? 'clean';
+    this.pulse();
+  }
+
+  banked(points: number, links: number): void {
+    this.text(this.comboName, links > 1 ? `${links}-trick combo` : this.lastName);
+    this.text(this.comboPts, `+${points.toLocaleString('en-US')}`);
+    this.text(this.comboMult, '');
+    this.combo.dataset.grade = 'bank';
+    this.combo.classList.add('show');
+    this.comboT = 1.6;
+    this.pulse();
+  }
+
+  busted(lost: number): void {
+    this.text(this.comboName, 'Combo lost');
+    this.text(this.comboPts, `-${lost.toLocaleString('en-US')}`);
+    this.text(this.comboMult, '');
+    this.combo.dataset.grade = 'bust';
+    this.combo.classList.add('show');
+    this.comboT = 1.8;
+  }
+
+  private pulse(): void {
+    this.combo.classList.remove('hit');
+    void this.combo.offsetWidth;
+    this.combo.classList.add('hit');
+  }
+
+  /** The scoreboard is always live: the trick in the air, then the chain and its countdown. */
+  private tricks(run: Run, dt: number): void {
+    const b = run.tricks;
+    const r = run.rider;
+    const gap = b.total - this.shownStyle;
+    this.shownStyle = Math.abs(gap) < 12 ? b.total : this.shownStyle + gap * Math.min(1, dt * 9);
+    this.text(this.styleN, Math.round(this.shownStyle).toLocaleString('en-US'));
+    const live = r.liveTrick() ?? r.liveRail() ?? (r.press && r.pressTime > 0.4 ? { name: r.press === 'nose' ? 'Nose press' : 'Tail press', points: Math.round(Math.min(1.6, r.pressTime) * 17) * 10 } : null);
+    const chain = b.links > 0;
+    if (live || chain) {
+      const links = b.links + (live ? 1 : 0);
+      const mult = Math.min(COMBO.maxMult, Math.max(1, links));
+      this.text(this.comboName, live ? live.name : this.lastName);
+      this.text(this.comboPts, Math.round(b.chain + (live?.points ?? 0)).toLocaleString('en-US'));
+      this.text(this.comboMult, mult > 1 ? `x${mult}` : '');
+      if (live) this.combo.dataset.grade = 'live';
+      this.comboBar.style.transform = `scaleX(${live ? 1 : Math.max(0, b.timer / COMBO.window).toFixed(3)})`;
+      this.combo.classList.add('show');
+      this.combo.classList.toggle('timed', chain && !live);
+      this.comboT = 0.05;
+    } else {
+      this.combo.classList.remove('timed');
+      this.comboT -= dt;
+      if (this.comboT <= 0) this.combo.classList.remove('show');
+    }
   }
 
   keyFor(a: Action): string {
@@ -204,8 +280,9 @@ export class Hud {
     } else if (t.id === 'tuck' && r.tuck > 0.6) this.hold += dt;
     else if (t.id === 'brake' && r.brake > 0.5) this.hold += dt;
     else if (t.id === 'boost' && r.boosting) this.hold += dt;
-    const done = t.id === 'carve' ? this.hold > 0.35 && this.hold2 > 0.35 : t.id === 'jump' ? this.hold > 0 : this.hold > 0.45;
-    if (done || this.stepT > 18) {
+    const once = t.id === 'jump' || t.id === 'grab' || t.id === 'spin' || t.id === 'flip' || t.id === 'rail';
+    const done = t.id === 'carve' ? this.hold > 0.35 && this.hold2 > 0.35 : once ? this.hold > 0 : this.hold > 0.45;
+    if (done || this.stepT > (once ? 26 : 18)) {
       this.step++;
       this.stepT = this.hold = this.hold2 = 0;
       this.restT = 1.1;
@@ -213,8 +290,9 @@ export class Hud {
     }
   }
 
-  jumped(): void {
-    if (this.step >= 0 && TUTORIAL[this.step]?.id === 'jump') this.hold = 1;
+  /** Clears a one-off coaching step when the rider does the thing it asks for. */
+  did(what: 'jump' | 'grab' | 'spin' | 'flip' | 'rail'): void {
+    if (this.step >= 0 && TUTORIAL[this.step]?.id === what) this.hold = 1;
   }
 
   update(run: Run, dt: number): void {
@@ -250,8 +328,7 @@ export class Hud {
     if (this.mothT <= 0) this.moth.classList.remove('show');
     this.capT -= dt;
     if (this.capT <= 0) this.caption.classList.remove('show');
-    this.trickT -= dt;
-    if (this.trickT <= 0) this.trick.classList.remove('show');
+    this.tricks(run, dt);
     this.coachStep(run, dt);
   }
 

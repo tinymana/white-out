@@ -107,6 +107,59 @@ try {
   check(v.length === 5 && v.every((b) => b.ok), 'phone: hub is usable in portrait');
   await phone.close();
 
+  // Folding phone, open and closed, both ways up: nothing cut off, nothing overlapping, mid-trick.
+  for (const [name, width, height] of [['closed, sideways', 594, 368], ['open, sideways', 951, 585], ['open, upright', 669, 867], ['closed, upright', 382, 580]]) {
+    const c = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+    const q = await c.newPage();
+    const off = async (sel) => (await visible(q, sel)).filter((b) => !b.ok).map((b) => b.t);
+    const cut = [];
+    await q.goto(url);
+    await q.getByRole('button', { name: 'New game' }).waitFor();
+    cut.push(...await off('.menu-item'));
+    await q.getByRole('button', { name: 'New game' }).tap();
+    await q.getByRole('button', { name: 'Skip' }).tap();
+    cut.push(...await off('.spot'));
+    await q.getByRole('button', { name: 'Contract terminal' }).tap();
+    cut.push(...await off('.docket:first-child .btn'));
+    await q.getByRole('button', { name: 'Accept contract' }).first().tap();
+    await q.getByRole('button', { name: 'Choose a route' }).tap();
+    await q.locator('[data-ride]').waitFor({ timeout: 90_000 });
+    cut.push(...await off('[data-ride]'));
+    await q.locator('[data-ride]').tap();
+    await q.waitForFunction(() => window.game.phase === 'run', null, { timeout: 180_000 });
+    await q.evaluate(() => {
+      const g = window.game;
+      g.manual = true;
+      g.input.use('touch');
+      const e = g.world.graph.edge('pilgrim-upper');
+      const o = e.offset(e.length * 0.474 - 8, -6);
+      g.run.rider.place(o.x, o.z, o.yaw, 17);
+      g.run.started = true;
+      g.run.edgeId = 'pilgrim-upper';
+      g.view.cut(g.run);
+      for (let i = 0; i < 140; i++) {
+        g.input.touch.x = i >= 75 && i < 100 ? 1 : 0;
+        g.advance(1 / 60, false);
+      }
+      g.view.render();
+    });
+    if (shots) await q.screenshot({ path: `${shots}/duo-${width}x${height}.png` });
+    const parts = '.combo.show, .hud-style, .hud-cargo, .hud-cold, .hud-speed, .hud-nav, .coach.show, .voice p.show, .tbtn, .tsmall';
+    cut.push(...await off(parts));
+    const over = await q.evaluate((sel) => {
+      const r = [...document.querySelectorAll(sel)].filter((e) => e.offsetParent).map((e) => [e.className || e.tagName, e.getBoundingClientRect()]);
+      const hit = [];
+      r.forEach(([a, p1], i) => r.slice(i + 1).forEach(([b, p2]) => {
+        if (p1.left < p2.right - 2 && p2.left < p1.right - 2 && p1.top < p2.bottom - 2 && p2.top < p1.bottom - 2) hit.push(`${a} / ${b}`);
+      }));
+      return hit;
+    }, parts);
+    check(cut.length === 0, `folding phone ${name}: nothing is cut off`, cut.join(', '));
+    check(over.length === 0, `folding phone ${name}: nothing overlaps mid-trick`, over.join(', '));
+    check(await q.evaluate(() => window.game.run.tricks.pending > 0), `folding phone ${name}: the rail scores`);
+    await c.close();
+  }
+
   // Emulated standard gamepad on desktop.
   const desk = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   const g = await desk.newPage();

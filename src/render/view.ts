@@ -7,7 +7,7 @@ import { ChaseCamera } from './camera';
 import { Billboards, RideFx, Snowfall, Trail } from './effects';
 import { Pipeline, type QualitySettings } from './pipeline';
 import { RiderModel } from './riderModel';
-import { makeMarkers, Scatter } from './scatter';
+import { makeMarkers, makeTrickGlow, Scatter } from './scatter';
 import { makeSky, makeValleyCity } from './sky';
 import { makeSnowMaterial } from './snow';
 import { buildKickers, buildStructures, type Structures } from './structures';
@@ -107,7 +107,7 @@ export class View {
     this.scatter = new Scatter(world);
     this.scene.add(this.scatter.group);
     this.structures = buildStructures(world);
-    this.scene.add(this.structures.group, makeMarkers(world.markers), buildKickers(world.terrain, near));
+    this.scene.add(this.structures.group, makeMarkers(world.markers), makeTrickGlow(world), buildKickers(world.terrain, near));
 
     this.sun.castShadow = true;
     const sc = this.sun.shadow.camera;

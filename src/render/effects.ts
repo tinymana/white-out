@@ -310,7 +310,7 @@ export class Trail {
   }
 
   update(r: Rider, x: number, z: number, vx: number, vz: number): void {
-    const on = r.grounded && !r.crashed && r.speed > 0.8;
+    const on = r.grounded && !r.rail && !r.crashed && r.speed > 0.8;
     if (!on) {
       this.gap = true;
       return;
@@ -383,7 +383,18 @@ export class RideFx {
     const fz = -Math.cos(yaw);
     const rx = -fz;
     const rz = fx;
-    if (r.grounded || r.crashed) {
+    if (r.rail) {
+      // Steel throws sparks, wood throws splinters of ice.
+      const hot = r.rail.kind !== 'log';
+      const n = Math.min(5, Math.round((hot ? 3.4 : 1.6) * density));
+      for (let i = 0; i < n; i++) {
+        this.spray.emit(
+          p.x + (rnd() - 0.5) * 0.2, p.y + 0.02, p.z + (rnd() - 0.5) * 0.2,
+          r.v.x * (0.35 + rnd() * 0.4) + (rnd() - 0.5) * 4, r.v.y * 0.4 + rnd() * 2.6, r.v.z * (0.35 + rnd() * 0.4) + (rnd() - 0.5) * 4,
+          hot ? 0.018 + rnd() * 0.03 : 0.03 + rnd() * 0.09, 0.2 + rnd() * 0.35, 1, hot ? 5 : 1, hot ? 2.3 : 1, hot ? 0.7 : 1,
+        );
+      }
+    } else if (r.grounded || r.crashed) {
       const soft = 0.35 + r.surface.powder * 1.1 - r.surface.ice * 0.4;
       const carve = Math.abs(r.edge) * clamp01(r.speed / 16) * 0.5;
       const k = clamp01(r.skid * 1.15 + carve + (r.crashed ? 0.9 : 0)) * clamp01((r.speed - 2) / 14);

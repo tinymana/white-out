@@ -7,7 +7,7 @@ import { MOTH } from '../src/data/moth';
 import { NPCS, SETTLEMENTS } from '../src/data/settlements';
 import { DEFAULT_KEYS } from '../src/input/actions';
 import type { RunResult } from '../src/sim/run';
-import { applyDelivery, applyFailure, buy, equip, meets, offersFor, pickTalk, restoreOffer, settle } from '../src/state/economy';
+import { applyDelivery, applyFailure, buy, equip, meets, offersFor, pickTalk, recordStyle, restoreOffer, settle, stylePay } from '../src/state/economy';
 import { exportSave, newSave, parseSave, SAVE_KEY, SaveSlot, type Store } from '../src/state/save';
 import { defaultSettings, loadSettings, saveSettings } from '../src/state/settings';
 
@@ -16,7 +16,7 @@ const memory = (): Store & { data: Map<string, string> } => {
   return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v), removeItem: (k) => void data.delete(k) };
 };
 const result = (o: Partial<RunResult> = {}): RunResult => ({
-  time: 150, integrity: 95, condition: 100, exposure: 20, crashes: 0, resets: 0, style: 0, bestTrick: null, topSpeed: 30, distance: 3000, route: 'standard', delivered: true, late: 0, ...o,
+  time: 150, integrity: 95, condition: 100, exposure: 20, crashes: 0, resets: 0, style: 0, bestCombo: 0, bestTrick: null, dare: null, topSpeed: 30, distance: 3000, route: 'standard', delivered: true, late: 0, ...o,
 });
 
 describe('content', () => {
@@ -109,6 +109,26 @@ describe('economy', () => {
     expect(s.stats.bestTime.safe).toBe(175);
   });
 
+  it('pays for style and dares on top, within a limit, even when the cargo is wrecked', () => {
+    const plain = settle(offer, result({ integrity: 0 })).total;
+    const flashy = settle(offer, result({ integrity: 0, style: 4000 })).total;
+    expect(flashy - plain).toBeGreaterThan(30);
+    expect(stylePay(8000, 200)).toBeGreaterThan(stylePay(4000, 200));
+    expect(stylePay(0, 200)).toBe(0);
+    expect(settle(offer, result({ style: 1e9 })).total - settle(offer, result()).total).toBeLessThanOrEqual(offer.pay);
+    const dared = settle(offer, result({ dare: offer.dare.id }));
+    expect(dared.total - settle(offer, result()).total).toBe(offer.dare.pay);
+    expect(settle(offer, result({ dare: 'something-else' })).total).toBe(settle(offer, result()).total);
+  });
+
+  it('keeps a best style score per route', () => {
+    const s = newSave();
+    expect(recordStyle(s, result({ style: 900, bestCombo: 500 }))).toBe(true);
+    expect(recordStyle(s, result({ style: 800, bestCombo: 700 }))).toBe(false);
+    expect(s.stats.bestStyle.standard).toBe(900);
+    expect(s.stats.bestCombo).toBe(700);
+  });
+
   it('refuses to overspend or double-charge', () => {
     const s = newSave();
     expect(buy(s, 'board-ridgeline').ok).toBe(false);
@@ -164,6 +184,15 @@ describe('saves', () => {
     expect(r.save.equipped.board).toBe('board-salvage');
     expect(r.save.location).toBe('frostgate');
     expect(r.save.rep.guild).toBe(100);
+  });
+
+  it('opens a save from before tricks were scored', () => {
+    const old = JSON.parse(JSON.stringify(newSave())) as { stats: Record<string, unknown> };
+    delete old.stats.bestStyle;
+    delete old.stats.bestCombo;
+    const r = parseSave(JSON.stringify(old));
+    expect(r.ok && r.save.stats.bestStyle).toEqual({});
+    expect(r.ok && r.save.stats.bestCombo).toBe(0);
   });
 
   it('rejects files that are not saves, with a reason', () => {

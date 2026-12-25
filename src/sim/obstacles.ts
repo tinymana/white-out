@@ -1,3 +1,4 @@
+import type { RailKind } from '../data/mountain';
 import { clamp, lerp, smoothstep, yawOf } from './math';
 import { makeRng, Noise2 } from './rng';
 import type { RouteEdge, RouteGraph } from './routes';
@@ -54,6 +55,19 @@ export interface PropInst {
   z: number;
   yaw: number;
   half: number;
+}
+
+/** A straight rideable edge from its low uphill end (a) to its downhill end. */
+export interface RailInst {
+  kind: RailKind;
+  ax: number;
+  ay: number;
+  az: number;
+  /** Unit direction. */
+  ux: number;
+  uy: number;
+  uz: number;
+  len: number;
 }
 
 export interface MarkerInst {
@@ -146,6 +160,7 @@ export interface World {
   towers: TowerInst[];
   galleries: GalleryInst[];
   props: PropInst[];
+  rails: RailInst[];
   markers: MarkerInst[];
   signs: ForkSign[];
   checkpoints: Checkpoint[];
@@ -158,7 +173,7 @@ export function populate(terrain: Terrain): World {
   const noise = new Noise2(def.seed + 9);
   const colliders = new ColliderHash();
   const world: World = {
-    terrain, graph, colliders, trees: [], rocks: [], towers: [], galleries: [], props: [], markers: [], signs: [], checkpoints: [],
+    terrain, graph, colliders, trees: [], rocks: [], towers: [], galleries: [], props: [], rails: [], markers: [], signs: [], checkpoints: [],
   };
   const groundY = (x: number, z: number): number => terrain.gridHeight(x, z);
 
@@ -212,6 +227,37 @@ export function populate(terrain: Terrain): World {
             colliders.circle(q.x, q.z, 1.1, qy - 4, qy + 24, 'steel');
           }
         }
+      }
+    }
+  }
+
+  for (const e of graph.edges) {
+    for (const d of e.def.rails ?? []) {
+      const s0 = d.t * e.length;
+      const a = e.offset(s0, d.lat);
+      const b = e.offset(s0 + d.length, d.lat);
+      let ay = groundY(a.x, a.z) + 0.22;
+      let by = groundY(b.x, b.z) + d.lift;
+      // Clear every roll in the snow underneath, keeping the uphill end low enough to ride on to.
+      for (let i = 1; i < 12; i++) {
+        const k = i / 12;
+        const gap = lerp(ay, by, k) - (groundY(lerp(a.x, b.x, k), lerp(a.z, b.z, k)) + 0.2);
+        if (gap < 0) {
+          by -= gap / Math.max(0.35, k);
+          ay -= gap * (1 - k) * 0.4;
+        }
+      }
+      const len = Math.hypot(b.x - a.x, by - ay, b.z - a.z);
+      const r: RailInst = { kind: d.kind, ax: a.x, ay, az: a.z, ux: (b.x - a.x) / len, uy: (by - ay) / len, uz: (b.z - a.z) / len, len };
+      world.rails.push(r);
+      // Solid from the side, in short lengths so the top follows the slope. The first metres stay open to ride up.
+      const n = Math.ceil(len / 4);
+      for (let i = 0; i < n; i++) {
+        const p = Math.max(1.6, (i / n) * len);
+        const q = ((i + 1) / n) * len;
+        if (q <= p) continue;
+        const top = Math.min(ay + r.uy * p, ay + r.uy * q);
+        colliders.add({ ax: a.x + r.ux * p, az: a.z + r.uz * p, bx: a.x + r.ux * q, bz: a.z + r.uz * q, r: 0.12, y0: top - 3, y1: top - 0.16, kind: d.kind === 'log' ? 'tree' : 'steel' });
       }
     }
   }

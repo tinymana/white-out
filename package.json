@@ -14,8 +14,10 @@
     "test:watch": "vitest",
     "e2e": "node tests/e2e/loop.mjs",
     "check": "npm run lint && npm run typecheck && npm run test && npm run build",
+    "e2e:pages": "node tests/e2e/pages.mjs",
     "e2e:devices": "node tests/e2e/devices.mjs",
-    "build:single": "node tools/single-file.mjs"
+    "build:single": "node tools/single-file.mjs",
+    "release": "npm run check && node tools/release.mjs"
   },
   "dependencies": {
     "@fontsource/b612": "^5.3.1",

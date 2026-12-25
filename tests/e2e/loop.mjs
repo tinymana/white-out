@@ -67,6 +67,7 @@ try {
 
   await click('Contract terminal');
   await snap('contracts');
+  check(await page.locator('.docket .btn').first().evaluate((e) => e.getBoundingClientRect().bottom <= innerHeight), 'the first contract can be accepted without scrolling');
   await click('Accept contract');
   check(!!(await saved()).active, 'accepted contract is saved');
   await page.reload();
@@ -112,7 +113,35 @@ try {
   await page.keyboard.press('KeyR');
   check(await page.evaluate(() => window.game.run.resets === 1), 'R returns to the last relay');
 
+  // Tricks with real keys: spin and grab off a jump, watch the points appear, then bank them.
+  await page.evaluate(() => {
+    const g = window.game;
+    const k = g.world.terrain.kickers.filter((q) => g.world.terrain.locate(q.x, q.z)?.edge.id === 'gate-run').sort((a, b) => b.height - a.height)[0];
+    g.run.rider.place(k.x - Math.sin(k.yaw) * 14, k.z + Math.cos(k.yaw) * 14, k.yaw, 23);
+    g.run.edgeId = 'gate-run';
+    g.view.cut(g.run);
+  });
+  await page.keyboard.down('Space');
+  await page.keyboard.down('KeyD');
+  await step(0.75);
+  await page.keyboard.up('Space');
+  await step(0.3);
+  await page.keyboard.down('KeyF');
+  await step(0.4, true);
+  await snap('trick-air');
+  const live = Number((await page.locator('.combo.show .combo-pts').innerText()).replace(/\D/g, ''));
+  check(live > 0, 'points climb on screen while still in the air', `${await page.locator('.combo-name').innerText()}, ${live}`);
+  await page.keyboard.up('KeyF');
+  await page.keyboard.up('KeyD');
+  for (let i = 0; i < 20 && !(await page.evaluate(() => window.game.run.rider.grounded)); i++) await step(0.1);
+  await step(0.1, true);
+  await snap('trick-landed');
+  check(await page.evaluate(() => window.game.run.tricks.links > 0 && window.game.run.crashes === 1), 'the trick lands and starts a combo', await page.locator('.combo-name').innerText());
   await page.evaluate(() => window.game.demo());
+  for (let i = 0; i < 60 && !(await page.evaluate(() => window.game.run.tricks.total)); i++) await step(0.5);
+  await step(1, true);
+  const style = await page.evaluate(() => window.game.run.tricks.total);
+  check(style > 0 && Number((await page.locator('.style-n').innerText()).replace(/\D/g, '')) > 0, 'the combo banks into the style total', String(style));
   let s = await step(1);
   for (let i = 0; i < 40 && s.phase !== 'menu'; i++) {
     s = await step(8, i % 4 === 1);
@@ -120,6 +149,7 @@ try {
   }
   await page.getByRole('heading', { name: 'Delivered' }).waitFor({ timeout: 10_000 });
   await snap('debrief');
+  check(/style/i.test(await page.locator('.pay-lines').innerText()), 'style is paid in credits', (await page.locator('.pay-lines').innerText()).split('\n').filter((x) => /style|dare/i.test(x)).join(', '));
   const paid = Number(await page.locator('[data-total]').innerText());
   const after = await saved();
   check(after.credits === 40 + paid && paid > 0, 'payout reaches the save', `paid ${paid}, credits ${after.credits}`);

@@ -40,13 +40,26 @@ export const RIDE = {
   stickTuckG: 1,
 
   // Air.
-  spinRate: 4.7,
-  spinResponse: 6.5,
-  flipRate: 5.4,
+  spinRate: 5.6,
+  spinResponse: 7.5,
+  /** Extra starting spin for steering while the jump is loaded. */
+  windUp: 2.6,
+  flipRate: 6.7,
+  /** The assist lines up the landing inside this window, turning no faster than these rates. */
+  squareWindow: 0.44,
+  squareSpin: 9,
+  squareFlip: 10.5,
   airSteer: 2.6,
   assistWindow: 0.6,
 
+  // Rails.
+  railReach: 0.8,
+  railFriction: 0.028,
+  railMinSpeed: 4,
+
   // Landing thresholds.
+  /** Radians the assist may still have to correct for a landing to count as perfect. */
+  perfectTiming: 0.62,
   cleanAngle: 0.5,
   crashAngle: 1.32,
   crashFlip: 1.2,

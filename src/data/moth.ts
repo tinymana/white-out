@@ -4,7 +4,7 @@
  */
 export type MothCue =
   | 'start' | 'forkBoth' | 'whiteoutSoon' | 'whiteoutHit' | 'whiteoutClear' | 'avalancheWarn' | 'avalancheGo' | 'avalancheClear' | 'avalancheCaught'
-  | 'crash' | 'crashAgain' | 'cargoLow' | 'cold50' | 'cold80' | 'cold100' | 'warm' | 'batteryLow' | 'checkpoint' | 'late' | 'bigTrick' | 'offRoute' | 'finishClean' | 'finishRough' | 'reset' | 'idle' | 'ice' | 'gallery';
+  | 'crash' | 'crashAgain' | 'cargoLow' | 'cold50' | 'cold80' | 'cold100' | 'warm' | 'batteryLow' | 'checkpoint' | 'late' | 'bigTrick' | 'offRoute' | 'finishClean' | 'finishRough' | 'reset' | 'idle' | 'ice' | 'gallery' | 'busted' | 'bigCombo' | 'dareDone' | 'closeCall';
 
 export const MOTH: Record<MothCue, { level: 1 | 2; lines: string[] }> = {
   start: { level: 2, lines: ['Moth online. Firmware 3.1. Two updates behind and proud of it.', 'Good morning. It is not a good morning, but the phrase is hard-coded.', 'Cargo sealed. Goggles sealed. Judgement pending.'] },
@@ -33,5 +33,9 @@ export const MOTH: Record<MothCue, { level: 1 | 2; lines: string[] }> = {
   reset: { level: 2, lines: ['Back at the relay. We will not discuss it.'] },
   idle: { level: 2, lines: ['Downhill is the one pointing down.', 'We can wait here until 2095 if you prefer.'] },
   ice: { level: 1, lines: ['Ice. Flat board, no sudden moves.', 'That shiny patch is ice. Set your line before it, not on it.'] },
+  busted: { level: 2, lines: ['And that is why we do not count points before landing.', 'The mountain has reclaimed your points.', 'Combo gone. The crash was very fluid, though.'] },
+  bigCombo: { level: 2, lines: ['I have saved that one. Nobody will believe either of us.', 'Banked. The lift crew are pretending they were not watching.', 'That was unreasonable. Points awarded.'] },
+  dareDone: { level: 1, lines: ['Dare settled. Somebody in Frostgate just lost money.'] },
+  closeCall: { level: 2, lines: ['That tree has your jacket fibres on it.', 'I closed my lens for that one.'] },
   gallery: { level: 2, lines: ['Avalanche gallery. Built to hold the mountain up. So far.'] },
 };

@@ -12,7 +12,7 @@ import type { RideInput } from '../sim/rider';
 import { Run, type RunEvent, type RunResult } from '../sim/run';
 import { planWeather, type WeatherKind } from '../sim/weather';
 import { buildWorld } from '../sim/world';
-import { applyDelivery, applyFailure, offerWeather, restoreOffer, type Offer, type Settlement } from '../state/economy';
+import { applyDelivery, applyFailure, offerWeather, recordStyle, restoreOffer, type Offer, type Settlement } from '../state/economy';
 import { browserStore, newSave, SaveSlot, type SaveGame, type Store } from '../state/save';
 import { defaultSettings, loadSettings, saveSettings, type Settings } from '../state/settings';
 import { Hud } from '../ui/hud';
@@ -257,7 +257,7 @@ export class Game {
       (w) =>
         new Run(w, {
           mode: 'contract', route, gear: combineStats(Object.values(this.save!.equipped)), weather: offerWeather(o), landingAssist: this.settings.landingAssist,
-          cargo: { name: c.name, kg: c.kg, fragility: c.fragility }, deadline: o.deadline,
+          cargo: { name: c.name, kg: c.kg, fragility: c.fragility }, deadline: o.deadline, dare: o.dare,
         }),
     );
   }
@@ -442,7 +442,7 @@ export class Game {
       switch (e.type) {
         case 'jump':
           this.audio.cue('jump', 0.6 + e.charge * 0.6);
-          hud.jumped();
+          hud.did('jump');
           break;
         case 'land':
           if (e.air > 0.3) {
@@ -453,10 +453,37 @@ export class Game {
             this.input.rumble(e.impact / 18, 0.3, 70 + e.impact * 8);
           }
           if (e.trick) {
-            hud.trickPop(e.trick.name, e.trick.points, e.grade === 'sketchy');
-            if (e.grade === 'clean') this.audio.cue('trick');
-            if (e.trick.points > 260) hud.say('bigTrick');
+            if (e.trick.grabs.length) hud.did('grab');
+            if (e.trick.spin >= 180) hud.did('spin');
+            if (e.trick.flips > 0) hud.did('flip');
           } else if (e.grade === 'sketchy') hud.warn('Sketchy landing', 'info', 1.2);
+          break;
+        case 'railOn':
+          this.audio.cue('rail');
+          view.chase.kick(0.3);
+          this.input.rumble(0.3, 0.5, 90);
+          break;
+        case 'railOff':
+          hud.did('rail');
+          break;
+        case 'scored':
+          hud.scored(e.trick);
+          if (e.trick.grade !== 'sketchy') this.audio.cue('trick', e.trick.links);
+          break;
+        case 'banked':
+          hud.banked(e.points, e.links);
+          this.audio.cue('bank', e.points > 3000 ? 1.4 : 1);
+          if (e.points >= 4000) hud.say('bigCombo');
+          break;
+        case 'busted':
+          hud.busted(e.lost);
+          if (e.lost > 1500) hud.say('busted');
+          break;
+        case 'dare':
+          hud.setDare(e.dare, true);
+          hud.warn(`Dare done: ${e.dare.text}`, 'good', 2.6);
+          hud.say('dareDone');
+          this.audio.cue('confirm');
           break;
         case 'crash':
           this.audio.cue('crash');
@@ -561,7 +588,10 @@ export class Game {
 
   private conclude(run: Run, result: RunResult): void {
     if (run.config.mode === 'free') {
-      this.screens.freeSummary(result);
+      const before = this.save?.stats.bestStyle[result.route] ?? 0;
+      const record = !!this.save && recordStyle(this.save, result);
+      if (record) this.persist();
+      this.screens.freeSummary(result, record, before);
       return;
     }
     const save = this.save!;

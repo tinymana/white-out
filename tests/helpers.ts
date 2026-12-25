@@ -22,5 +22,5 @@ export function planeWorld(slope: number, ice = 0, powder = 0): World {
     locate: () => null,
     inside: () => true,
   };
-  return { terrain, colliders: new ColliderHash(), graph: { edges: [] } } as unknown as World;
+  return { terrain, colliders: new ColliderHash(), graph: { edges: [] }, rails: [] } as unknown as World;
 }

@@ -280,13 +280,13 @@ export const CLASS_STYLE: Record<string, { color: number; css: string; stripes: 
 };
 
 /** Halos that cut through fog further than the poles do, so a whiteout is tense but never blind. */
-function lampGlow(markers: readonly MarkerInst[]): THREE.Points {
+function lampGlow(lamps: readonly { x: number; y: number; z: number; color: number }[], strength: number): THREE.Points {
   const pos: number[] = [];
   const col: number[] = [];
   const c = new THREE.Color();
-  for (const m of markers) {
-    pos.push(m.x, m.y + 2.42, m.z);
-    c.set((CLASS_STYLE[m.routeClass] ?? CLASS_STYLE.common).color);
+  for (const m of lamps) {
+    pos.push(m.x, m.y, m.z);
+    c.set(m.color).multiplyScalar(strength);
     col.push(c.r, c.g, c.b);
   }
   const geo = new THREE.BufferGeometry();
@@ -319,6 +319,32 @@ function lampGlow(markers: readonly MarkerInst[]): THREE.Points {
   p.frustumCulled = false;
   p.renderOrder = 4;
   return p;
+}
+
+/** Paired violet halos at every jump lip and rail entry, readable from well up the hill. */
+export function makeTrickGlow(world: World): THREE.Points {
+  const color = 0xa866ff;
+  const lamps: { x: number; y: number; z: number; color: number }[] = [];
+  const t = world.terrain;
+  for (const k of t.kickers) {
+    const s = Math.sin(k.yaw);
+    const c = -Math.cos(k.yaw);
+    for (const sd of [-1, 1]) {
+      const lat = sd * (k.width / 2 + 0.25);
+      const x = k.x + s * k.length - c * lat;
+      const z = k.z + c * k.length + s * lat;
+      lamps.push({ x, y: t.gridHeight(x, z) + k.height + 1.3, z, color });
+    }
+  }
+  for (const r of world.rails) {
+    const h = Math.hypot(r.ux, r.uz);
+    for (const sd of [-0.8, 0.8]) {
+      const x = r.ax - (r.uz / h) * sd;
+      const z = r.az + (r.ux / h) * sd;
+      lamps.push({ x, y: t.gridHeight(x, z) + 1.05, z, color });
+    }
+  }
+  return lampGlow(lamps, 2.6);
 }
 
 /** Trail poles: a banded mast, class plate and a small lamp that carries through fog. */
@@ -382,7 +408,7 @@ export function makeMarkers(markers: readonly MarkerInst[]): THREE.Group {
     pm.castShadow = true;
     g.add(pm, pl, lm);
   }
-  g.add(lampGlow(markers));
+  g.add(lampGlow(markers.map((m) => ({ x: m.x, y: m.y + 2.42, z: m.z, color: (CLASS_STYLE[m.routeClass] ?? CLASS_STYLE.common).color })), 1));
   return g;
 }
 

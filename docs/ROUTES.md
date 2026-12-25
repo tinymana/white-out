@@ -29,8 +29,11 @@ Pay follows the line actually ridden, not the one chosen on the map.
 - Every contract can be delivered on time by the most cautious rider, on the slowest route, in its worst weather.
 - Every relay checkpoint is on clear ground and leads onward.
 - The avalanche always warns before it moves. A rider who keeps going escapes, and one who stops is caught but not failed.
+- Every jump can be ridden straight, spun and grabbed at three speeds without a crash, and flipped from 75 km/h up.
+- Every rail can be ridden on, slid and left at three speeds without a crash.
+- Every route has at least six jumps and four rails.
 - The same definition always builds the same mountain.
 
 ## Reading a trail
 
-Marker plates carry colour and stripe count together: one stripe is safe, two is standard, three is dangerous. Jumps have lit wands on both sides and a lit lip.
+Marker plates carry colour and stripe count together: one stripe is safe, two is standard, three is dangerous. Violet always means a trick: lit wands on both sides of a jump, and at the entry of every rail. The route map marks jumps with violet arrows and rails with violet bars. Violet is used for nothing else on the mountain.

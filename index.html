@@ -15,8 +15,8 @@
   <body>
     <canvas id="view" aria-label="WHITEOUT game view"></canvas>
     <div id="ui"></div>
-    <div class="turn" aria-hidden="true"><p>Turn your phone sideways to ride.</p></div>
     <noscript>WHITEOUT needs JavaScript to run.</noscript>
-    <script type="module" src="/src/main.ts"></script>
+    <!-- Hosted as raw source (GitHub Pages from the branch), this file cannot run, so hand over to the built copy. -->
+    <script type="module" src="/src/main.ts" onerror="location.replace('play/' + location.search)"></script>
   </body>
 </html>

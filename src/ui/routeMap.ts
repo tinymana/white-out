@@ -100,6 +100,31 @@ export class RouteMap {
     }
   }
 
+  /** Jumps as ticks and rails as bars, so a trick line can be planned from the hub. */
+  private features(g: CanvasRenderingContext2D): void {
+    g.fillStyle = '#6a2fc4';
+    g.strokeStyle = '#6a2fc4';
+    for (const k of this.world.terrain.kickers) {
+      const [x, y] = this.pt(k.x, k.z);
+      g.beginPath();
+      g.moveTo(x - 5, y + 5);
+      g.lineTo(x + 6, y);
+      g.lineTo(x - 5, y - 5);
+      g.fill();
+    }
+    g.lineWidth = 4;
+    g.lineCap = 'butt';
+    for (const r of this.world.rails) {
+      const [x, y] = this.pt(r.ax, r.az);
+      const [x2, y2] = this.pt(r.ax + r.ux * r.len, r.az + r.uz * r.len);
+      g.beginPath();
+      g.moveTo(x - 2, y);
+      g.lineTo(x2 + 2, y2);
+      g.stroke();
+    }
+    g.lineCap = 'round';
+  }
+
   draw(selected: RouteId | null): void {
     const g = this.canvas.getContext('2d')!;
     g.setLineDash([]);
@@ -136,6 +161,7 @@ export class RouteMap {
       g.globalAlpha = 1;
     }
     g.setLineDash([]);
+    this.features(g);
     // Named trails sit on a plate beside the line.
     const label = (edge: string, t: number, dy: number, id: RouteId): void => {
       const e = graph.edge(edge);

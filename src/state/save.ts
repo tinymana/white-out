@@ -32,6 +32,8 @@ export interface SaveGame {
     earned: number;
     topSpeed: number;
     bestTime: Partial<Record<RouteId, number>>;
+    bestStyle: Partial<Record<RouteId, number>>;
+    bestCombo: number;
     bestTrick: { name: string; points: number } | null;
   };
 }
@@ -47,7 +49,7 @@ export function newSave(now = new Date()): SaveGame {
   return {
     version: SAVE_VERSION, createdAt: now.toISOString(), updatedAt: now.toISOString(), playSeconds: 0, credits: 40, day: 1, location: 'frostgate',
     owned: Object.values(STARTER_GEAR), equipped: { ...STARTER_GEAR }, rep, done: {}, flags: {}, active: null,
-    stats: { deliveries: 0, failures: 0, distance: 0, crashes: 0, earned: 0, topSpeed: 0, bestTime: {}, bestTrick: null },
+    stats: { deliveries: 0, failures: 0, distance: 0, crashes: 0, earned: 0, topSpeed: 0, bestTime: {}, bestStyle: {}, bestCombo: 0, bestTrick: null },
   };
 }
 
@@ -99,6 +101,9 @@ export function parseSave(text: string, migrations: Migrations = MIGRATIONS, tar
   const bt = isObj(s.bestTime) ? s.bestTime : {};
   const bestTime: SaveGame['stats']['bestTime'] = {};
   for (const id of ['safe', 'standard', 'dangerous'] as const) if (typeof bt[id] === 'number') bestTime[id] = num(bt[id], 0, 1, 86400);
+  const bs = isObj(s.bestStyle) ? s.bestStyle : {};
+  const bestStyle: SaveGame['stats']['bestStyle'] = {};
+  for (const id of ['safe', 'standard', 'dangerous'] as const) if (typeof bs[id] === 'number') bestStyle[id] = Math.floor(num(bs[id], 0));
   const trick = isObj(s.bestTrick) && typeof s.bestTrick.name === 'string' ? { name: s.bestTrick.name, points: num(s.bestTrick.points, 0) } : null;
   return {
     ok: true,
@@ -111,7 +116,7 @@ export function parseSave(text: string, migrations: Migrations = MIGRATIONS, tar
       active: isObj(r.active) && typeof r.active.offerId === 'string' ? { offerId: r.active.offerId } : null,
       stats: {
         deliveries: Math.floor(num(s.deliveries, 0)), failures: Math.floor(num(s.failures, 0)), distance: num(s.distance, 0), crashes: Math.floor(num(s.crashes, 0)),
-        earned: num(s.earned, 0), topSpeed: num(s.topSpeed, 0, 0, 200), bestTime, bestTrick: trick,
+        earned: num(s.earned, 0), topSpeed: num(s.topSpeed, 0, 0, 200), bestTime, bestStyle, bestCombo: Math.floor(num(s.bestCombo, 0)), bestTrick: trick,
       },
     },
   };

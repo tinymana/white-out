@@ -1,8 +1,10 @@
 import { RIDE } from '../data/tuning';
 import type { GearStats } from '../data/equipment';
 import { clamp, clamp01, damp, dot, len, lerp, smoothstep, v3, wrapAngle, yawOf, type V3 } from './math';
-import type { SolidKind, World } from './obstacles';
+import { POINTS, type GrabKind } from '../data/tricks';
+import type { Collider, RailInst, SolidKind, World } from './obstacles';
 import type { Surface } from './terrain';
+import { readAir, type AirTrick, type LandGrade } from './tricks';
 
 export interface RideInput {
   /** -1 left .. 1 right. */
@@ -20,18 +22,14 @@ export type CrashCause = 'rock' | 'tree' | 'steel' | 'concrete' | 'landing' | 'w
 
 export type RiderEvent =
   | { type: 'jump'; charge: number }
-  | { type: 'land'; grade: 'clean' | 'sketchy'; impact: number; air: number; trick: TrickResult | null }
+  | { type: 'land'; grade: LandGrade; impact: number; air: number; trick: AirTrick | null }
+  | { type: 'railOn'; rail: RailInst }
+  | { type: 'railOff'; name: string; points: number; metres: number }
+  | { type: 'press'; name: string; points: number }
+  | { type: 'close'; kind: SolidKind }
   | { type: 'crash'; cause: CrashCause; severity: number }
   | { type: 'hit'; kind: SolidKind; impact: number }
   | { type: 'recover'; relocated: boolean };
-
-export interface TrickResult {
-  name: string;
-  points: number;
-}
-
-export type GrabKind = 'none' | 'indy' | 'melon' | 'nose' | 'tail';
-const GRAB_NAME: Record<GrabKind, string> = { none: '', indy: 'Indy', melon: 'Melon', nose: 'Nose grab', tail: 'Tail grab' };
 
 /**
  * Snowboard dynamics on a heightfield.
@@ -63,11 +61,35 @@ export class Rider {
   spun = 0;
   flip = 0;
   flipRate = 0;
-  grab: GrabKind = 'none';
-  grabTime = 0;
-  /** True while the hand is actually on the board; `grab` stays set for scoring. */
-  grabbing = false;
-  private flipArmed = false;
+  /** Grabs made in this air, in order. */
+  readonly grabs: { kind: GrabKind; t: number }[] = [];
+  /** The grab being held right now. */
+  grab: GrabKind | null = null;
+  private switchTakeoff = false;
+  /** Flips need a fresh press after take-off, so tucking into a jump never throws one. */
+  private pitchFree = false;
+  /** Direction the landing assist has committed to: 0 back to flat, +/-1 on to the next half turn. */
+  private squareSpin: number | null = null;
+  private squareFlip: number | null = null;
+  /** How much turning the assist had left to do; small means the rider timed it. */
+  private squareErr = 0;
+
+  rail: RailInst | null = null;
+  railS = 0;
+  /** Board angle across the rail, radians. */
+  railYaw = 0;
+  private railStart = 0;
+  private railPts = 0;
+  private railLock: RailInst | null = null;
+  private railLockT = 0;
+
+  /** Board press on the snow: weight on the nose or the tail. */
+  press: 'nose' | 'tail' | null = null;
+  pressTime = 0;
+
+  private closeTo: Collider | null = null;
+  private closeT = 0;
+  private closeSeen: Collider | null = null;
 
   /** Body up vector, smoothed for the renderer. */
   readonly up: V3 = v3(0, 1, 0);
@@ -128,7 +150,12 @@ export class Rider {
     this.flipRate = 0;
     this.spinRate = 0;
     this.spun = 0;
-    this.grab = 'none';
+    this.grabs.length = 0;
+    this.grab = null;
+    this.rail = null;
+    this.press = null;
+    this.pressTime = 0;
+    this.closeTo = null;
     this.crashed = false;
     this.crashT = 0;
     this.tumble = 0;
@@ -171,11 +198,18 @@ export class Rider {
     this.brake += (inp.brake - this.brake) * damp(12, dt);
     this.edge += (steer - this.edge) * damp(RIDE.edgeRate - Math.min(3, this.speed * 0.07), dt);
 
-    if (this.grounded) this.stepGround(dt, steer, inp, wind);
+    this.railLockT -= dt;
+    if (this.rail) this.stepRail(dt, steer, inp);
+    else if (this.grounded) this.stepGround(dt, steer, inp, wind);
     else this.stepAir(dt, steer, inp, wind);
     if (this.crashed) return;
 
-    this.collide();
+    if (!this.rail) {
+      this.collide();
+      if (this.crashed) return;
+      this.catchRail();
+    }
+    this.nearMiss(dt);
     if (!w.inside(this.p.x, this.p.z)) this.relocate(true);
     this.speed = len(this.v);
   }
@@ -200,6 +234,8 @@ export class Rider {
     cap *= 1 + RIDE.turnBrakeGain * this.brake;
     cap *= lerp(1, 0.84, ice) * lerp(1, 0.9 + g.float * 0.12, powder);
     cap *= 1 - this.wobble * 0.45;
+    // Loading a jump settles the board, so winding up a spin does not steer you off the line.
+    cap *= 1 - 0.62 * this.charge;
     // Past a big slip angle more steering only spins the board, so ease it off.
     if (Math.sign(this.edge) === -Math.sign(slipA)) cap *= 1 - 0.85 * smoothstep(0.42, 0.95, Math.abs(slipA));
     // Turning past the traverse and back uphill is a stall, never a plan. Fade it out.
@@ -275,6 +311,12 @@ export class Rider {
     const regen = 1.1 + (this.carve > 0.32 && speed > 9 ? 9.5 * this.carve : 0);
     if (!this.boosting) this.battery = Math.min(g.battery, this.battery + regen * dt);
 
+    // Press: hold grab on the snow to ride one end of the board. Links tricks together.
+    if (inp.grab && speed > 4 && this.brake < 0.4 && this.wobble < 0.3) {
+      this.press ??= inp.tuck > 0.5 ? 'nose' : 'tail';
+      this.pressTime += dt;
+    } else this.endPress();
+
     // Jump: hold to load the board, release to pop.
     if (inp.jump) {
       this.charge = Math.min(1, this.charge + dt / RIDE.chargeTime);
@@ -331,7 +373,17 @@ export class Rider {
     this.up.z += (n.z - this.up.z) * a;
   }
 
+  private endPress(): void {
+    if (this.press && this.pressTime > 0.4) {
+      const t = Math.min(POINTS.pressMax, this.pressTime);
+      this.events.push({ type: 'press', name: this.press === 'nose' ? 'Nose press' : 'Tail press', points: Math.round(t * POINTS.press) });
+    }
+    this.press = null;
+    this.pressTime = 0;
+  }
+
   private leaveGround(): void {
+    this.endPress();
     this.grounded = false;
     this.airTime = 0;
     this.sinceGround = 0;
@@ -339,9 +391,12 @@ export class Rider {
     this.spinRate = this.yawRate * 0.35;
     this.flip = 0;
     this.flipRate = 0;
-    this.flipArmed = false;
-    this.grab = 'none';
-    this.grabTime = 0;
+    this.pitchFree = false;
+    this.squareSpin = this.squareFlip = null;
+    this.squareErr = 0;
+    this.grabs.length = 0;
+    this.grab = null;
+    this.switchTakeoff = this.switchStance;
     this.predictT = 0;
     this.skid = 0;
   }
@@ -357,6 +412,8 @@ export class Rider {
     this.jumpHeld = false;
     this.charge = 0;
     if (this.grounded) this.leaveGround();
+    // Steering while loading winds the shoulders up for a faster spin.
+    if (Math.abs(this.edge) > 0.3) this.spinRate += this.edge * (0.4 + 0.6 * c) * RIDE.windUp;
     this.sinceGround = 1;
     this.p.y += 0.02;
     this.events.push({ type: 'jump', charge: c });
@@ -377,8 +434,6 @@ export class Rider {
       this.jumpHeld = false;
       this.charge = 0;
     }
-    if (!inp.jump) this.flipArmed = true;
-    else if (!this.flipArmed && !this.jumpHeld) this.flipArmed = true;
 
     v.y -= RIDE.gravity * dt;
     const sp = len(v);
@@ -387,8 +442,10 @@ export class Rider {
     v.z -= v.z * sp * k * dt;
     const rx = Math.cos(this.yawVel());
     const rz = Math.sin(this.yawVel());
-    v.x += (rx * steer * RIDE.airSteer + wind.x * 0.03) * dt;
-    v.z += (rz * steer * RIDE.airSteer + wind.z * 0.03) * dt;
+    // Steering nudges the flight path until it is clearly being used to spin.
+    const drift = steer * RIDE.airSteer * (Math.abs(this.spun) > 0.8 ? 0.25 : 1);
+    v.x += (rx * drift + wind.x * 0.03) * dt;
+    v.z += (rz * drift + wind.z * 0.03) * dt;
     this.boosting = inp.boost && this.battery > 0.5;
     if (this.boosting) {
       this.battery = Math.max(0, this.battery - RIDE.boostDrain * dt);
@@ -403,40 +460,11 @@ export class Rider {
       this.predict();
     } else this.timeToLand = Math.max(0, this.timeToLand - dt);
 
-    // Rotation. Steering spins; holding jump in the air turns tuck and brake into flips.
     const near = this.timeToLand < RIDE.assistWindow && this.landingAssist;
-    const spinWant = steer * RIDE.spinRate * (this.grabbing ? 1.22 : 1);
-    if (Math.abs(steer) > 0.12 && !(near && this.timeToLand < 0.2)) {
-      this.spinRate += (spinWant - this.spinRate) * damp(RIDE.spinResponse, dt);
-    } else this.spinRate *= 1 - damp(4.5, dt);
-    let dy = this.spinRate * dt;
-    if (this.landingAssist && Math.abs(steer) < 0.12) {
-      const off = wrapAngle(this.yawVel() - this.yaw);
-      const flat = Math.abs(off) > Math.PI / 2 ? wrapAngle(off + Math.PI) : off;
-      const rate = near ? 9 : Math.abs(this.spun) < 0.7 ? 3 : 0.6;
-      dy += clamp(flat, -1.45, 1.45) * damp(rate, dt);
-    }
-    this.yaw = wrapAngle(this.yaw + dy);
-    this.spun += dy;
-
-    const pitch = this.flipArmed && inp.jump ? clamp(inp.tuck - inp.brake, -1, 1) : 0;
-    if (Math.abs(pitch) > 0.2) this.flipRate += (pitch * RIDE.flipRate - this.flipRate) * damp(6, dt);
-    else {
-      const rest = this.flip - Math.round(this.flip / (Math.PI * 2)) * Math.PI * 2;
-      const inMotion = Math.abs(this.flipRate) > 0.5 && this.timeToLand > 0.35;
-      this.flipRate *= 1 - damp(inMotion ? 0.9 : 5, dt);
-      if (this.landingAssist && Math.abs(rest) < 1.35 && (near || !inMotion)) this.flip -= rest * damp(near ? 9 : 4, dt);
-    }
-    this.flip += this.flipRate * dt;
-
-    this.grabbing = inp.grab && this.airTime > 0.08;
-    if (inp.grab) {
-      if (this.grab === 'none' && this.airTime > 0.08) {
-        this.grab = inp.tuck > 0.5 && !inp.jump ? 'nose' : inp.brake > 0.5 && !inp.jump ? 'tail' : steer < -0.4 ? 'melon' : 'indy';
-        this.grabTime = 0;
-      }
-      this.grabTime += dt;
-    } else if (this.grab !== 'none' && this.grabTime < 0.18) this.grab = 'none';
+    const square = this.landingAssist && this.timeToLand < RIDE.squareWindow && this.airTime > 0.1;
+    this.turnBody(dt, steer, square, near);
+    this.rollBody(dt, inp, square);
+    this.stepGrab(dt, steer, inp);
 
     const a = damp(near ? 5 : 1.6, dt);
     this.up.x += (this.landN.x - this.up.x) * a;
@@ -451,6 +479,237 @@ export class Rider {
       p.y = h;
       this.land();
     }
+  }
+
+  /** Spin. The assist finishes a turn that is nearly there or eases back one that is not. */
+  private turnBody(dt: number, steer: number, square: boolean, near: boolean): void {
+    const off = wrapAngle(this.yawVel() - this.yaw);
+    // Signed angle to the closest rideable heading, nose or tail first.
+    const flat = Math.abs(off) > Math.PI / 2 ? wrapAngle(off + Math.PI) : off;
+    if (square) {
+      const T = Math.max(0.06, this.timeToLand);
+      const dir = Math.sign(this.spinRate);
+      const on = dir > 0 ? (flat >= 0 ? flat : flat + Math.PI) : flat <= 0 ? -flat : Math.PI - flat;
+      if (this.squareSpin === null) {
+        this.squareSpin = Math.abs(this.spinRate) > 1.4 && on / T < RIDE.squareSpin ? dir : 0;
+        this.squareErr = Math.max(this.squareErr, Math.abs(flat));
+      }
+      // Once lined up, stay lined up instead of starting another half turn.
+      const left = this.squareSpin !== 0 && Math.abs(flat) > 0.12 ? on * this.squareSpin : flat;
+      const want = clamp(left / T, -RIDE.squareSpin, RIDE.squareSpin);
+      this.spinRate += (want - this.spinRate) * damp(26, dt);
+    } else if (Math.abs(steer) > 0.12) {
+      const want = steer * RIDE.spinRate * (this.grab ? 1.15 : 1);
+      this.spinRate += (want - this.spinRate) * damp(RIDE.spinResponse, dt);
+    } else this.spinRate *= 1 - damp(this.landingAssist ? 1.6 : 0.8, dt);
+    let dy = this.spinRate * dt;
+    if (!square && this.landingAssist && Math.abs(steer) < 0.12 && Math.abs(this.spun) < 0.7) dy += clamp(flat, -1.45, 1.45) * damp(near ? 9 : 3, dt);
+    this.yaw = wrapAngle(this.yaw + dy);
+    this.spun += dy;
+  }
+
+  /** Flips: press tuck for front, brake for back, after leaving the ground. */
+  private rollBody(dt: number, inp: RideInput, square: boolean): void {
+    const TAU = Math.PI * 2;
+    const raw = clamp(inp.tuck - inp.brake, -1, 1);
+    if (Math.abs(raw) < 0.25) this.pitchFree = true;
+    const turning = Math.abs(this.flip) > 0.2;
+    // While a grab is held the same directions pick the grab, unless a flip is already under way.
+    const pitch = this.pitchFree && Math.abs(raw) > 0.45 && (!inp.grab || turning) ? Math.sign(raw) : 0;
+    const done = Math.floor(Math.abs(this.flip) / TAU) * TAU;
+    const part = Math.abs(this.flip) - done;
+    const dir = Math.sign(this.flip);
+    if (square) {
+      const T = Math.max(0.06, this.timeToLand);
+      if (this.squareFlip === null) {
+        this.squareFlip = part > 0.5 && (TAU - part) / T < RIDE.squareFlip ? 1 : 0;
+        this.squareErr = Math.max(this.squareErr, Math.min(part, TAU - part) * 0.45);
+      }
+      const left = part < 0.02 ? 0 : this.squareFlip === 1 && part > 0.12 ? TAU - part : part < 1.7 ? -part : 0;
+      if (left !== 0 || part < 0.02) {
+        const want = clamp(left / T, -RIDE.squareFlip, RIDE.squareFlip) * (dir || 1);
+        this.flipRate += (want - this.flipRate) * damp(26, dt);
+      }
+    } else if (pitch !== 0) this.flipRate += (pitch * RIDE.flipRate - this.flipRate) * damp(8, dt);
+    else if (turning && part > 0.9 && part < TAU - 0.25) {
+      // Let go mid-flip and the body carries on round at an easy pace.
+      this.flipRate += (dir * RIDE.flipRate * 0.72 - this.flipRate) * damp(3, dt);
+    } else {
+      this.flipRate *= 1 - damp(7, dt);
+      const rest = part > Math.PI ? part - TAU : part;
+      this.flip -= rest * dir * damp(4, dt);
+    }
+    this.flip += this.flipRate * dt;
+  }
+
+  private stepGrab(dt: number, steer: number, inp: RideInput): void {
+    if (!inp.grab || this.airTime < 0.06) {
+      this.grab = null;
+      return;
+    }
+    const flipping = Math.abs(this.flip) > 0.2;
+    const want: GrabKind | null =
+      !flipping && inp.tuck > 0.5 ? 'nose' : !flipping && inp.brake > 0.5 ? 'tail' : steer < -0.45 ? 'melon' : steer > 0.45 ? 'stale' : null;
+    const cur = this.grabs[this.grabs.length - 1];
+    if (!this.grab) {
+      this.grab = want ?? 'indy';
+      this.grabs.push({ kind: this.grab, t: 0 });
+    } else if (want && want !== this.grab && cur) {
+      // A quick direction change refines the grab; a later one moves the hand to a new grab.
+      if (cur.t < 0.22) {
+        cur.kind = want;
+        this.grab = want;
+      } else if (this.grabs.length < 3 && !this.grabs.some((g) => g.kind === want)) {
+        this.grab = want;
+        this.grabs.push({ kind: want, t: 0 });
+      }
+    }
+    this.grabs[this.grabs.length - 1].t += dt;
+  }
+
+  /** The trick in progress, for the live readout. */
+  liveTrick(): AirTrick | null {
+    if (this.grounded || this.crashed) return null;
+    return readAir({ spun: this.spun, flip: this.flip, grabs: this.grabs, air: this.airTime, fromSwitch: this.switchTakeoff }, false);
+  }
+
+  /** Metres and points so far on the current rail. */
+  liveRail(): { name: string; points: number } | null {
+    return this.rail ? { name: this.railName(), points: Math.round(this.railPts / 10) * 10 } : null;
+  }
+
+  private railName(): string {
+    const a = Math.abs(wrapAngle(this.railYaw));
+    const kind = { pipe: 'pipe', log: 'log', girder: 'girder' }[this.rail?.kind ?? 'pipe'];
+    return a > 0.7 && a < Math.PI - 0.7 ? `Boardslide, ${kind}` : a >= Math.PI - 0.7 ? `Switch 50-50, ${kind}` : `50-50, ${kind}`;
+  }
+
+  /** Snaps on to a rail when the board comes down on it, or rides up its low end from the snow. */
+  private catchRail(): void {
+    const { p, v } = this;
+    if (Math.hypot(v.x, v.z) < RIDE.railMinSpeed) return;
+    for (const q of this.world.rails) {
+      const dx = p.x - q.ax;
+      const dz = p.z - q.az;
+      if (dx * dx + dz * dz > (q.len + 4) ** 2 || (q === this.railLock && this.railLockT > 0)) continue;
+      const flat = Math.hypot(q.ux, q.uz);
+      const hx = q.ux / flat;
+      const hz = q.uz / flat;
+      const s = (dx * hx + dz * hz) / flat;
+      const lat = Math.abs(dx * -hz + dz * hx);
+      if (s < -0.2 || s > q.len - 0.6 || lat > (this.landingAssist ? RIDE.railReach : 0.45)) continue;
+      const vs = (v.x * hx + v.z * hz) / Math.hypot(v.x, v.z);
+      if (vs < 0.72) continue;
+      const y = q.ay + q.uy * s;
+      const above = p.y - y;
+      const falling = v.y - q.uy * Math.hypot(v.x, v.z) < 0.6;
+      const drop = !this.grounded && falling && above < 0.3 && above > -0.45;
+      const roll = this.grounded && s < 3 && above > -0.5 && lat < 0.6 && vs > 0.88;
+      if (!drop && !roll) continue;
+      if (drop && this.airTime > 0.22) this.finishAir(Math.max(0, -v.y) * 0.5, true);
+      else this.endPress();
+      const speed = v.x * q.ux + v.y * q.uy + v.z * q.uz;
+      this.rail = q;
+      this.railS = Math.max(0, s);
+      this.railStart = this.railS;
+      this.railPts = 0;
+      this.grounded = true;
+      this.railYaw = wrapAngle(this.yaw - yawOf(q.ux, q.uz));
+      v.x = q.ux * speed;
+      v.y = q.uy * speed;
+      v.z = q.uz * speed;
+      this.flip = this.flipRate = this.spinRate = 0;
+      this.skid = this.carve = 0;
+      this.events.push({ type: 'railOn', rail: q });
+      return;
+    }
+  }
+
+  private stepRail(dt: number, steer: number, inp: RideInput): void {
+    const q = this.rail!;
+    const { v, p } = this;
+    let speed = v.x * q.ux + v.y * q.uy + v.z * q.uz;
+    speed += (-RIDE.gravity * q.uy - RIDE.railFriction * RIDE.gravity - RIDE.dragStand * speed * speed) * dt;
+    if (inp.boost && this.battery > 0.5) {
+      this.boosting = true;
+      this.battery = Math.max(0, this.battery - RIDE.boostDrain * dt);
+      speed += RIDE.boostAccel * 0.7 * dt;
+    } else this.boosting = false;
+    speed = Math.max(3, speed);
+    this.railS += speed * dt;
+    // Steer to swing the board across the rail; let go and it settles on the nearest slide.
+    if (Math.abs(steer) > 0.15) this.railYaw += steer * 4.4 * dt;
+    else {
+      const rest = Math.round(this.railYaw / (Math.PI / 2)) * (Math.PI / 2);
+      this.railYaw += (rest - this.railYaw) * damp(11, dt);
+    }
+    const slide = Math.abs(Math.sin(this.railYaw)) > 0.7;
+    this.railPts += speed * dt * (slide ? POINTS.slide : POINTS.grind);
+    this.yaw = wrapAngle(yawOf(q.ux, q.uz) + this.railYaw);
+    p.x = q.ax + q.ux * this.railS;
+    p.y = q.ay + q.uy * this.railS;
+    p.z = q.az + q.uz * this.railS;
+    v.x = q.ux * speed;
+    v.y = q.uy * speed;
+    v.z = q.uz * speed;
+    this.n.x = this.n.z = 0;
+    this.n.y = 1;
+    const a = damp(12, dt);
+    this.up.x += (0 - this.up.x) * a;
+    this.up.y += (1 - this.up.y) * a;
+    this.up.z += (0.12 - this.up.z) * a;
+    this.surface.ice = this.surface.powder = this.surface.out = 0;
+    this.load += (1 - this.load) * damp(10, dt);
+    this.airTime = 0;
+    this.sinceGround = 0;
+    this.slip = 0;
+
+    if (inp.jump) {
+      this.charge = Math.min(1, this.charge + dt / RIDE.chargeTime);
+      this.jumpHeld = true;
+    } else if (this.jumpHeld) {
+      this.leaveRail();
+      this.pop();
+      return;
+    }
+    if (this.railS >= q.len) {
+      this.leaveRail();
+      v.y += 1.3;
+      const spin = steer;
+      this.leaveGround();
+      this.spinRate = spin * 2;
+    }
+  }
+
+  private leaveRail(): void {
+    const q = this.rail!;
+    const metres = this.railS - this.railStart;
+    if (metres > 1.5) this.events.push({ type: 'railOff', name: this.railName(), points: Math.round(this.railPts), metres });
+    this.rail = null;
+    this.railLock = q;
+    this.railLockT = 0.7;
+    this.n.y = 1;
+  }
+
+  /** Rewards threading past something solid at speed, once it is clear it did not hurt. */
+  private nearMiss(dt: number): void {
+    if (this.closeTo) {
+      this.closeT -= dt;
+      if (this.closeT <= 0) {
+        this.events.push({ type: 'close', kind: this.closeTo.kind });
+        this.closeTo = null;
+      }
+      return;
+    }
+    if (this.speed < 15 || this.rail || this.grace > 0) return;
+    const { p } = this;
+    this.world.colliders.near(p.x, p.z, (c) => {
+      if (this.closeTo || c === this.closeSeen || c.ax !== c.bx || c.az !== c.bz || p.y > c.y1 || p.y < c.y0) return;
+      if (Math.hypot(p.x - c.ax, p.z - c.az) > c.r + 1.05) return;
+      this.closeTo = c;
+      this.closeSeen = c;
+      this.closeT = 0.35;
+    });
   }
 
   private yawVel(): number {
@@ -488,7 +747,7 @@ export class Rider {
     v.y -= n.y * vn;
     v.z -= n.z * vn;
     this.grounded = true;
-    this.grabbing = false;
+    this.grab = null;
     this.load = clamp(1 + impact * 0.5, 1, 7);
     this.jumpHeld = false;
     this.charge = 0;
@@ -526,42 +785,26 @@ export class Rider {
       v.y *= q;
       v.z *= q;
     }
-    const trick = real ? this.score(sketchy) : null;
-    if (trick && !sketchy) this.battery = Math.min(this.gear.battery, this.battery + Math.min(30, trick.points * 0.07));
-    if (air > 0.12) this.events.push({ type: 'land', grade: sketchy ? 'sketchy' : 'clean', impact, air, trick });
+    // Perfect is earned: the rotation has to be nearly home before the assist takes over.
+    const turned = Math.abs(this.spun) > 2.6 || Math.abs(this.flip) > 5;
+    const perfect = !sketchy && turned && this.squareErr < RIDE.perfectTiming && mis < 0.3 && flipRest < 0.3 && impact < 9.5;
+    this.finishAir(impact, real, sketchy ? 'sketchy' : perfect ? 'perfect' : 'clean');
+  }
+
+  /** Scores the jump that just ended, on snow or on a rail, and clears the air state. */
+  private finishAir(impact: number, real: boolean, grade: LandGrade = 'clean'): void {
+    const air = this.airTime;
+    const trick = real ? readAir({ spun: this.spun, flip: this.flip, grabs: this.grabs, air, fromSwitch: this.switchTakeoff }, true) : null;
+    if (trick && grade !== 'sketchy') this.battery = Math.min(this.gear.battery, this.battery + Math.min(30, trick.points * 0.016));
+    if (air > 0.12) this.events.push({ type: 'land', grade, impact, air, trick });
     this.flip = 0;
     this.flipRate = 0;
     this.spinRate = 0;
     this.spun = 0;
-    this.grab = 'none';
+    this.grabs.length = 0;
+    this.grab = null;
     this.airTime = 0;
     this.sinceGround = 0;
-  }
-
-  private score(sketchy: boolean): TrickResult | null {
-    const half = Math.round(Math.abs(this.spun) / Math.PI);
-    const flips = Math.round(Math.abs(this.flip) / (Math.PI * 2));
-    const parts: string[] = [];
-    let pts = 0;
-    if (flips > 0) {
-      parts.push(`${flips > 1 ? `${flips}x ` : ''}${this.flip > 0 ? 'Frontflip' : 'Backflip'}`);
-      pts += 260 * flips;
-    }
-    if (half > 0) {
-      parts.push(`${half * 180}`);
-      pts += half * half * 45 + half * 35;
-    }
-    if (this.grab !== 'none' && this.grabTime > 0.18) {
-      parts.push(GRAB_NAME[this.grab]);
-      pts += 60 + Math.min(1.6, this.grabTime) * 90;
-    }
-    if (!parts.length && this.airTime > 1.35) {
-      parts.push('Big air');
-      pts += 40;
-    }
-    if (!parts.length) return null;
-    pts += Math.min(2.5, this.airTime) * 40;
-    return { name: parts.join(' '), points: Math.round(pts * (sketchy ? 0.45 : 1)) };
   }
 
   private collide(): void {
@@ -616,8 +859,12 @@ export class Rider {
     this.crashT = 0;
     this.tumble = 0;
     this.boosting = false;
-    this.grabbing = false;
-    this.grab = 'none';
+    this.grabs.length = 0;
+    this.grab = null;
+    this.rail = null;
+    this.press = null;
+    this.pressTime = 0;
+    this.closeTo = null;
     this.jumpHeld = false;
     this.charge = 0;
     this.tuck = 0;

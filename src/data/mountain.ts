@@ -40,6 +40,18 @@ export interface KickerDef {
   height: number;
 }
 
+export type RailKind = 'pipe' | 'log' | 'girder';
+
+/** Something long and fallen that a board can slide along. The uphill end sits near the snow. */
+export interface RailDef {
+  kind: RailKind;
+  t: number;
+  lat: number;
+  length: number;
+  /** Height above the snow at the downhill end. */
+  lift: number;
+}
+
 export type PropKind = 'towerLine' | 'gallery' | 'trestle' | 'lodge' | 'wreck' | 'snowcat' | 'vent';
 
 export interface PropDef {
@@ -68,6 +80,7 @@ export interface EdgeDef {
   trees: number;
   rocks: number;
   kickers: KickerDef[];
+  rails?: RailDef[];
   props: PropDef[];
   avalanche?: { trigger: number; end: number; speed: number };
 }
@@ -116,7 +129,11 @@ export const HARROW_FACE: MountainDef = {
       roller: 0.35,
       trees: 0.25,
       rocks: 0.1,
-      kickers: [{ t: 0.56, lat: 5, width: 7, length: 9, height: 1.15 }],
+      kickers: [
+        { t: 0.56, lat: 5, width: 7, length: 9, height: 1.15 },
+        { t: 0.8, lat: -6, width: 7, length: 9, height: 1.3 },
+      ],
+      rails: [{ kind: 'pipe', t: 0.33, lat: -7, length: 18, lift: 0.7 }],
       props: [{ kind: 'towerLine', t: 0.05, t2: 0.92, lat: -24, spacing: 92 }],
     },
     {
@@ -148,8 +165,21 @@ export const HARROW_FACE: MountainDef = {
       trees: 1,
       rocks: 0.15,
       kickers: [
-        { t: 0.31, lat: -6, width: 7, length: 8, height: 1 },
-        { t: 0.7, lat: 6, width: 7, length: 8, height: 1 },
+        { t: 0.13, lat: 5, width: 7, length: 8, height: 1 },
+        { t: 0.31, lat: -6, width: 7, length: 8, height: 1.1 },
+        // The resort's old terrain park, still standing below the lodge.
+        { t: 0.498, lat: 2, width: 8, length: 9, height: 1.5 },
+        { t: 0.558, lat: -3, width: 9, length: 10, height: 1.9 },
+        { t: 0.65, lat: -5, width: 7, length: 8, height: 1.1 },
+        { t: 0.75, lat: 6, width: 7, length: 8, height: 1.2 },
+        { t: 0.9, lat: -4, width: 7, length: 9, height: 1.3 },
+      ],
+      rails: [
+        { kind: 'log', t: 0.21, lat: 6, length: 15, lift: 0.6 },
+        { kind: 'pipe', t: 0.474, lat: -6, length: 20, lift: 0.8 },
+        { kind: 'pipe', t: 0.528, lat: 3, length: 24, lift: 1 },
+        { kind: 'pipe', t: 0.532, lat: -7, length: 18, lift: 0.7 },
+        { kind: 'log', t: 0.83, lat: 4, length: 16, lift: 0.7 },
       ],
       props: [
         { kind: 'towerLine', t: 0.1, t2: 0.36, lat: -25, spacing: 88 },
@@ -178,6 +208,7 @@ export const HARROW_FACE: MountainDef = {
       trees: 0.6,
       rocks: 0.3,
       kickers: [{ t: 0.6, lat: -4, width: 7, length: 9, height: 1.3 }],
+      rails: [{ kind: 'girder', t: 0.33, lat: 4, length: 20, lift: 0.8 }],
       props: [{ kind: 'towerLine', t: 0.05, t2: 0.95, lat: -23, spacing: 86 }],
     },
     {
@@ -209,6 +240,11 @@ export const HARROW_FACE: MountainDef = {
         { t: 0.14, lat: 4, width: 7, length: 9, height: 1.4 },
         { t: 0.4, lat: -4, width: 7, length: 9, height: 1.5 },
         { t: 0.83, lat: 3, width: 7, length: 10, height: 1.6 },
+      ],
+      rails: [
+        { kind: 'girder', t: 0.33, lat: -3, length: 24, lift: 0.9 },
+        { kind: 'pipe', t: 0.62, lat: -4, length: 20, lift: 0.8 },
+        { kind: 'girder', t: 0.765, lat: 2, length: 22, lift: 0.9 },
       ],
       props: [
         { kind: 'towerLine', t: 0.04, t2: 0.42, lat: -19, spacing: 82 },
@@ -245,6 +281,10 @@ export const HARROW_FACE: MountainDef = {
         { t: 0.45, lat: -2, width: 7, length: 10, height: 1.9 },
         { t: 0.76, lat: 2, width: 7, length: 10, height: 1.9 },
       ],
+      rails: [
+        { kind: 'girder', t: 0.33, lat: 3.5, length: 22, lift: 0.9 },
+        { kind: 'girder', t: 0.67, lat: -3, length: 22, lift: 0.9 },
+      ],
       props: [
         { kind: 'trestle', t: 0.18 },
         { kind: 'trestle', t: 0.39 },
@@ -268,7 +308,8 @@ export const HARROW_FACE: MountainDef = {
       roller: 0.5,
       trees: 0.5,
       rocks: 0.25,
-      kickers: [],
+      kickers: [{ t: 0.66, lat: 5, width: 7, length: 9, height: 1.4 }],
+      rails: [{ kind: 'log', t: 0.36, lat: -3, length: 18, lift: 0.7 }],
       props: [],
     },
     {
@@ -292,7 +333,9 @@ export const HARROW_FACE: MountainDef = {
       kickers: [
         { t: 0.3, lat: -6, width: 8, length: 10, height: 1.5 },
         { t: 0.55, lat: 6, width: 8, length: 10, height: 1.5 },
+        { t: 0.74, lat: 0, width: 10, length: 11, height: 2.1 },
       ],
+      rails: [{ kind: 'pipe', t: 0.42, lat: 2, length: 28, lift: 1 }],
       props: [{ kind: 'towerLine', t: 0.05, t2: 0.8, lat: 27, spacing: 94 }],
     },
   ],

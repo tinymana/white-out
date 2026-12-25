@@ -4,6 +4,7 @@ import { FACTIONS } from '../data/factions';
 import { HARROW_FACE, type RouteId } from '../data/mountain';
 import { NPCS, RECORDS, SETTLEMENTS, type HotspotDef, type SettlementId } from '../data/settlements';
 import { ACTION_LABEL, DEFAULT_KEYS, DEFAULT_PAD, keyName, PAD_NAMES, type Action, type PadAction } from '../input/actions';
+import { TRICK_LIST } from '../data/tutorial';
 import type { World } from '../sim/obstacles';
 import type { RunResult } from '../sim/run';
 import { WEATHER_LABEL, type WeatherKind } from '../sim/weather';
@@ -83,6 +84,7 @@ export class Screens {
           save ? item('Continue', () => g.continueGame(), true) : null,
           item('New game', () => (save ? this.confirmNew() : g.newGame()), !save),
           item('Free ride', () => void this.freeRide()),
+          item('Tricks', () => this.tricks(() => this.title(''))),
           item('Settings', () => this.settings(() => this.title(''))),
           item('Credits', () => this.credits()),
         ),
@@ -102,6 +104,21 @@ export class Screens {
 
   failure(title: string, text: string): void {
     this.open('dialog', 'art/ice-canyon.webp', () => this.title(''), h('section.sheet.small', {}, h('h1', { text: title }), h('p', { text }), h('div.actions', {}, this.btn('Back to title', () => this.title('')))));
+  }
+
+  /** How to do everything, in terms of whatever the player is holding. */
+  tricks(back: () => void): void {
+    const g = this.game;
+    const touch: Record<string, string> = { left: 'pad left', right: 'pad right', tuck: 'pad up', brake: 'pad down', grab: 'Grab', jump: 'Jump' };
+    const label = (a: string): string => (g.input.device === 'touch' ? touch[a] ?? a : g.input.device === 'gamepad' && (a === 'left' || a === 'right') ? `stick ${a}` : g.hud.keyFor(a as Action));
+    const how = (t: string): (Node | string)[] => t.split(/\{(\w+)\}/).map((x, i) => (i % 2 ? h('kbd', { text: label(x) }) : i ? `\u2060${x}` : x)); // word joiner keeps punctuation with its key
+    this.open(
+      'dialog', null, back,
+      h('section.sheet.wide.tricks', {}, h('header.settings-head', {}, h('h1', { text: 'Tricks' }), this.btn('Back', back, 'primary', { 'data-first': true })),
+        h('p', { text: 'Tricks are optional and they pay. Land one, start another before the bar runs out, and the whole chain multiplies. Carving keeps the bar alive. Crash and you lose the chain, but never points you have banked.' }),
+        h('div.trick-list', {}, ...TRICK_LIST.map((t) => h('article', {}, h('h2', { text: t.name }), h('p', {}, ...how(t.how)), h('p.worth', { text: t.worth })))),
+        h('p.hint', { text: 'Let go just as a spin or flip comes round and the landing is perfect, worth 30% more. A sketchy one is worth half. Repeating the same trick pays a little less each time.' })),
+    );
   }
 
   credits(): void {
@@ -144,7 +161,7 @@ export class Screens {
   loading(title: string): (p: number, label: string) => void {
     const bar = h('i');
     const text = h('p', { text: 'Starting' });
-    this.open('loading', 'art/ravine-leap.webp', null, h('section.load', { role: 'status' }, h('h1', { text: title }), h('div.load-bar', {}, bar), text));
+    this.open('loading', 'art/ravine-leap.webp', null, h('section.load', { role: 'status' }, h('h1', { text: title }), h('div.load-bar', {}, bar), text, h('p.turn', { text: 'Upright works. Sideways shows you more of the trail.' })));
     return (p, label) => {
       bar.style.transform = `scaleX(${Math.min(1, p)})`;
       text.textContent = label;
@@ -178,7 +195,7 @@ export class Screens {
       ),
       h('div.stage', {},
         ...s.hotspots.map((p) =>
-          h('button.spot', { type: 'button', onclick: () => go(p), style: `left:${p.x}%;top:${p.y}%`, 'data-first': p.id === next, 'data-next': p.id === next }, h('b', { text: p.label }), h('small', { text: p.hint })),
+          h('button.spot', { type: 'button', onclick: () => go(p), style: `--x:${p.x}%;top:${p.y}%`, 'data-first': p.id === next, 'data-next': p.id === next }, h('b', { text: p.label }), h('small', { text: p.hint })),
         ),
       ),
       h('footer.hub-foot', {}, h('p', { text: offer ? `Carrying ${offer.template.cargo.name} for ${offer.template.client}. Leave by the upper hatch when you are ready.` : s.intro })),
@@ -191,7 +208,7 @@ export class Screens {
     this.open(
       'dialog', null, back,
       h('section.sheet.small', {}, h('h1', { text: 'Menu' }), h('p', { text: 'Your game is saved.' }),
-        h('div.stack', {}, this.btn('Back to ' + SETTLEMENTS[id].name, back, 'primary', { 'data-first': true }), this.btn('Guild record', () => this.record(id)), this.btn('Free ride', () => void this.freeRide()), this.btn('Settings', () => this.settings(() => this.hubMenu(id))), this.btn('Quit to title', () => g.toTitle()))),
+        h('div.stack', {}, this.btn('Back to ' + SETTLEMENTS[id].name, back, 'primary', { 'data-first': true }), this.btn('Guild record', () => this.record(id)), this.btn('Free ride', () => void this.freeRide()), this.btn('Tricks', () => this.tricks(() => this.hubMenu(id))), this.btn('Settings', () => this.settings(() => this.hubMenu(id))), this.btn('Quit to title', () => g.toTitle()))),
     );
   }
 
@@ -207,7 +224,8 @@ export class Screens {
           row('Delivered', String(s.stats.deliveries)), row('Lost', String(s.stats.failures)), row('Earned', credits(s.stats.earned)),
           row('Distance ridden', `${(s.stats.distance / 1000).toFixed(1)} km`), row('Crashes', String(s.stats.crashes)), row('Top speed', this.speed(s.stats.topSpeed)),
           row('Best trick', s.stats.bestTrick ? `${s.stats.bestTrick.name}, ${s.stats.bestTrick.points}` : 'None yet'),
-          ...(Object.keys(HARROW_FACE.routes) as RouteId[]).map((r) => row(`Best on ${HARROW_FACE.routes[r].name}`, s.stats.bestTime[r] ? fmtTime(s.stats.bestTime[r]!) : 'Not ridden')),
+          row('Best combo', s.stats.bestCombo ? s.stats.bestCombo.toLocaleString('en-US') : 'None yet'),
+          ...(Object.keys(HARROW_FACE.routes) as RouteId[]).map((r) => row(HARROW_FACE.routes[r].name, s.stats.bestTime[r] || s.stats.bestStyle[r] ? [s.stats.bestTime[r] ? fmtTime(s.stats.bestTime[r]!) : '', s.stats.bestStyle[r] ? `${s.stats.bestStyle[r]!.toLocaleString('en-US')} style` : ''].filter(Boolean).join(', ') : 'Not ridden')),
         ),
         h('h2', { text: 'Standing' }),
         h('ul.standing', {}, ...FACTIONS.map((f) => h('li', {}, h('div', {}, h('b', { text: f.name }), h('p', { text: f.line })), h('span', { text: s.rep[f.id] > 0 ? `+${s.rep[f.id]}` : String(s.rep[f.id]) })))),
@@ -283,6 +301,7 @@ export class Screens {
         h('dl', {},
           f('Cargo', t.cargo.name), f('Handling', `${fragile(t.cargo.fragility)}, ${t.cargo.kg} kg`), f('Deliver to', SETTLEMENTS[t.to as SettlementId].name), f('Time allowed', fmtTime(o.deadline)), f('Forecast', WEATHER_LABEL[o.weather])),
         h('p.note', { text: t.cargo.note }),
+        h('p.dare-line', {}, h('b', { text: `${o.dare.who} dares you: ` }), `${o.dare.text[0].toLowerCase()}${o.dare.text.slice(1)} on the way. ${o.dare.pay} credits, no penalty.`),
         stamp ? h('strong.stamp', { text: stamp }) : null,
       ),
       h('div.docket-stub', {}, h('div.pay', {}, h('b', { text: String(o.pay) }), h('span', { text: 'credits' })), ...foot),
@@ -403,10 +422,11 @@ export class Screens {
       const r = HARROW_FACE.routes[id];
       const len = r.edges.reduce((s, e) => s + world.graph.edge(e).length, 0);
       const best = this.game.save?.stats.bestTime[id];
+      const style = this.game.save?.stats.bestStyle[id];
       const f = (k: string, v: string): HTMLElement => h('div', {}, h('dt', { text: k }), h('dd', { text: v }));
       detail.replaceChildren(
         h('p', { text: r.blurb }),
-        h('dl.facts', {}, f('Distance', `${(len / 1000).toFixed(1)} km`), f('Usual time', `about ${fmtTime(estimate(id))}`), o.pay ? f('Pays', `${o.pay(id)} (${r.payout.toFixed(2)}x)`) : f('Your best', best ? fmtTime(best) : 'Not ridden')),
+        h('dl.facts', {}, f('Distance', `${(len / 1000).toFixed(1)} km`), f('Usual time', `about ${fmtTime(estimate(id))}`), o.pay ? f('Pays', `${o.pay(id)} (${r.payout.toFixed(2)}x)`) : f('Your best', best ? fmtTime(best) : 'Not ridden'), f('Best style', style ? style.toLocaleString('en-US') : 'None yet')),
         h('ul.hazards', {}, ...r.hazards.map((x) => h('li', { text: x }))),
       );
     };
@@ -414,8 +434,8 @@ export class Screens {
     this.open(
       'map', 'art/ice-canyon.webp', o.back,
       h('header.panel-head', {}, h('h1', { text: o.title }), h('p', { text: o.sub }), this.btn('Back', o.back, 'quiet')),
-      h('div.map-wrap', {}, h('div.map-frame', {}, map.canvas),
-        h('aside.map-side', {}, h('div.route-list', { role: 'radiogroup', 'aria-label': 'Route' }, ...tabs), detail, o.extra ?? null, h('p.fork-note', { text: 'You can still change your mind at each fork. You are paid for the line you actually ride.' }), this.btn(o.go, () => o.ride(sel), 'primary', { 'data-ride': true }))),
+      h('div.map-wrap', {}, h('div.map-frame', {}, map.canvas, h('p.map-key', { text: 'Violet arrows are jumps. Violet bars are rails.' })),
+        h('aside.map-side', {}, h('div.route-list', { role: 'radiogroup', 'aria-label': 'Route' }, ...tabs), detail, o.extra ?? null, h('p.fork-note', { text: 'You can still change your mind at each fork. You are paid for the line you actually ride.' }), h('div.go', {}, this.btn(o.go, () => o.ride(sel), 'primary', { 'data-ride': true })))),
     );
   }
 
@@ -423,7 +443,7 @@ export class Screens {
 
   private resultFacts(r: RunResult): HTMLElement {
     const f = (k: string, v: string): HTMLElement => h('div', {}, h('dt', { text: k }), h('dd', { text: v }));
-    return h('dl.facts', {}, f('Line ridden', HARROW_FACE.routes[r.route].name), f('Time', fmtTime(r.time)), f('Top speed', this.speed(r.topSpeed)), f('Crashes', String(r.crashes)), f('Best trick', r.bestTrick ? `${r.bestTrick.name}, ${r.bestTrick.points}` : 'Kept it tidy'));
+    return h('dl.facts', {}, f('Line ridden', HARROW_FACE.routes[r.route].name), f('Time', fmtTime(r.time)), f('Top speed', this.speed(r.topSpeed)), f('Crashes', String(r.crashes)), f('Best trick', r.bestTrick ? `${r.bestTrick.name}, ${r.bestTrick.points.toLocaleString('en-US')}` : 'Kept it tidy'), f('Best combo', r.bestCombo.toLocaleString('en-US')));
   }
 
   debrief(o: Offer, r: RunResult, s: Settlement): void {
@@ -452,12 +472,15 @@ export class Screens {
     );
   }
 
-  freeSummary(r: RunResult): void {
+  freeSummary(r: RunResult, record: boolean, before: number): void {
     const g = this.game;
     const leave = (): void => (g.save && this.cameFromHub ? g.enter(g.save.location) : g.toTitle());
+    const note = record && before > 0 ? `New best on ${HARROW_FACE.routes[r.route].name}. The old one was ${before.toLocaleString('en-US')}.` : record ? `First score on ${HARROW_FACE.routes[r.route].name}. Now beat it.` : before > 0 ? `Your best here is ${before.toLocaleString('en-US')}.` : '';
     this.open(
       'debrief', 'art/iron-hollow.webp', leave,
-      h('section.sheet.small', {}, h('h1', { text: 'End of the line' }), this.resultFacts(r), h('p', { text: `Style ${r.style}` }),
+      h('section.sheet', {}, h('h1', { text: 'End of the line' }),
+        h('div.big-score', {}, h('b', { 'data-style': true, text: r.style.toLocaleString('en-US') }), h('span', { text: 'style' })),
+        note ? h('p', { text: note }) : null, this.resultFacts(r),
         h('div.actions', {}, this.btn('Ride again', () => void g.rideAgain(), 'primary', { 'data-first': true }), this.btn('Change route', () => void this.freeRide()), this.btn('Leave', leave))),
     );
   }
@@ -474,6 +497,7 @@ export class Screens {
           this.btn('Resume', () => g.resume(), 'primary', { 'data-first': true }),
           this.btn('Back to last relay', () => g.toRelay()),
           free ? this.btn('Start over', () => void g.rideAgain()) : null,
+          this.btn('Tricks', () => this.tricks(() => this.pause())),
           this.btn('Settings', () => this.settings(() => this.pause())),
           this.btn(free ? 'Leave run' : 'Turn back to Frostgate', () => g.abandon())),
         free ? null : h('p.hint', { text: 'Turning back keeps the contract. You can try again.' })),
@@ -581,7 +605,7 @@ export class Screens {
     });
     return h('div.binds', {},
       h('table', {}, h('thead', {}, h('tr', {}, h('th', { text: 'Action' }), h('th', { text: 'Keyboard' }), h('th', { text: 'Gamepad' }))), h('tbody', {}, ...rows)),
-      h('p.hint', { text: 'In the air: steer to spin, hold grab to style, hold jump and press tuck or brake to flip. Drag with the mouse or use the right stick to look around.' }),
+      h('p.hint', { text: 'Drag with the mouse or use the right stick to look around. How to do every trick is under Tricks in the menu.' }),
       this.btn('Restore default controls', () => {
         s.keys = structuredClone(DEFAULT_KEYS);
         s.pad = { ...DEFAULT_PAD };
